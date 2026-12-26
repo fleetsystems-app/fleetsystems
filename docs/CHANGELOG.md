@@ -1,5 +1,10 @@
 # Changelog
 
+## [Não lançado]
+
+* Modo códigos: mostra na dica o código fixo de cada elemento. Fica desligado por padrão.
+* Corrigido: o diagnóstico voltou a indicar o arquivo e a linha do erro.
+
 ## [V0.2] - 2026-12-25
 
 * Projeto movido do BLOCK_MONITOR para um repositório próprio. O Block Monitor passa a ser um mini app, sem mudança no que ele faz.

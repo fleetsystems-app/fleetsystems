@@ -12,7 +12,7 @@
 
   const atual = document.currentScript;
   const baseUrl = atual ? atual.src.substring(0, atual.src.lastIndexOf("/") + 1) : "";
-  const FS = window.FleetSystems = { versao: "V0.2", miniApps: [] };
+  const FS = window.FleetSystems = { versao: "V0.2", miniApps: [], codigoDe: () => "" };
 
   const carregarArquivo = (nome) => new Promise((ok, falhou) => {
     const s = document.createElement("script");
@@ -66,7 +66,7 @@
         <div id="fs-corpo">
           <div id="fs-menu">
             <button id="fs-todas" type="button"><span>Todas</span><span>${FS.miniApps.length}</span></button>
-            <div id="fs-credito"><strong>FleetSystems ${FS.versao}</strong><span>by Gilberto.Oliveira</span><span>LRN-04</span></div>
+            <div id="fs-credito"><strong>FleetSystems ${FS.versao}</strong><span>by Gilberto.Oliveira</span><span>LRN-04</span><span id="fs-modo" hidden>Códigos ligados</span></div>
           </div>
           <div id="fs-content">
             <div id="fs-inicio">
@@ -105,6 +105,7 @@
       cartao.addEventListener("click", () => {
         if (!tela) {
           tela = criar("div", "fs-tela");
+          tela.codigos = app.codigos || [];
           const topo = criar("div", "fs-tela-topo");
           const voltar = criar("button", "fs-voltar", "← Voltar");
           voltar.type = "button";
@@ -193,7 +194,45 @@
       else abrirAjuda();
     });
 
+    // Modo códigos: 5 cliques no crédito do menu ligam ou desligam. Mostra na dica o
+    // código do elemento, para pedir mudanças. Só esconde: não protege nada.
+    // Código é fixo: elemento novo ganha o próximo número e número antigo não volta
+    const CODIGOS = [
+      ["fs-01", "#fs-logo"], ["fs-02", "#fs-marca-topo"], ["fs-03", "#fs-ajuda-btn"], ["fs-04", "#fs-tema"],
+      ["fs-05", "#fs-close-btn"], ["fs-06", "#fs-todas"], ["fs-07", "#fs-credito"], ["fs-08", ".fs-app"],
+      ["fs-09", ".fs-tela-topo .fs-voltar"], ["fs-10", ".fs-tela-topo h1"], ["fs-11", "#fs-inicio h2"],
+      ["fs-12", "#fs-menu"], ["fs-13", "#fs-ajuda"], ["fs-14", "#fs-ajuda .fs-voltar"], ["fs-15", "#fs-aviso"],
+    ];
+    const MARCA_CODIGOS = "fs-codigos";
+    let modoCodigos = false;
+    try { modoCodigos = localStorage.getItem(MARCA_CODIGOS) === "1"; } catch (erro) { /* bloqueado: desligado */ }
+    pegar("fs-modo").hidden = !modoCodigos;
+    pegar("fs-credito").addEventListener("click", (e) => {
+      if (e.detail !== 5) return; // cliques seguidos
+      modoCodigos = !modoCodigos;
+      pegar("fs-modo").hidden = !modoCodigos;
+      try {
+        if (modoCodigos) localStorage.setItem(MARCA_CODIGOS, "1");
+        else localStorage.removeItem(MARCA_CODIGOS);
+      } catch (erro) { /* vale só até fechar */ }
+    });
+
+    // Elemento com código mais próximo do mouse. Item da lista: [código, seletor, títulos aceitos]
+    function acharCodigo(elemento) {
+      if (!modoCodigos) return null;
+      const tela = elemento.closest(".fs-tela");
+      const lista = [...CODIGOS, ...(tela ? tela.codigos : [])];
+      for (let el = elemento; el && el !== janela; el = el.parentElement) {
+        const achado = lista.find(([, seletor, ...titulos]) => el.matches(seletor) && (!titulos.length ||
+          titulos.includes(el.dataset.titulo || (el.querySelector("figcaption, :scope > span") || {}).textContent)));
+        if (achado) return { el, codigo: achado[0] };
+      }
+      return null;
+    }
+    FS.codigoDe = (elemento) => (acharCodigo(elemento) || { codigo: "" }).codigo;
+
     // Dicas: aparecem quando o mouse para 1 segundo sobre algo com data-dica
+    // ou, no modo códigos, sobre algo com código
     let esperaDica = 0, alvoDica = null;
     function largarDica() {
       clearTimeout(esperaDica);
@@ -201,12 +240,18 @@
       alvoDica = null;
     }
     fundo.addEventListener("mouseover", (e) => {
-      const alvo = e.target.closest("[data-dica]");
+      const comTexto = e.target.closest("[data-dica]");
+      const comCodigo = (acharCodigo(e.target) || {}).el;
+      const alvo = comCodigo && (!comTexto || comTexto.contains(comCodigo)) ? comCodigo : comTexto;
       if (alvo === alvoDica) return;
       largarDica();
       if (!alvo) return;
       alvoDica = alvo;
-      esperaDica = setTimeout(() => { if (alvo.isConnected) mostrarDica(alvo, [alvo.dataset.dica]); }, 1000);
+      esperaDica = setTimeout(() => {
+        const dica = pegar("fs-dica-grafico");
+        if (!alvo.isConnected || (dica && !dica.hidden)) return; // o gráfico já mostra a dele
+        mostrarDica(alvo, comTexto ? [comTexto.dataset.dica] : []);
+      }, 1000);
     });
     fundo.addEventListener("mouseleave", largarDica);
     for (const evento of ["mousedown", "keydown", "scroll", "dragover"]) fundo.addEventListener(evento, largarDica, true);

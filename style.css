@@ -134,7 +134,7 @@
 }
 #fs-todas:hover { background: var(--fs-caixa); }
 #fs-todas.fs-ativo { background: var(--fs-laranja-fundo); color: var(--fs-laranja-texto); }
-#fs-credito { padding: 0 12px; font-size: 12px; color: var(--fs-suave); }
+#fs-credito { padding: 0 12px; font-size: 12px; color: var(--fs-suave); user-select: none; }
 #fs-credito > * { display: block; }
 #fs-credito strong { color: var(--fs-texto2); font-weight: 600; }
 
@@ -400,6 +400,7 @@
 #fs-overlay-modal .fs-frase { width: max-content; max-width: 280px; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
 #fs-dica-grafico > * { display: block; }
 #fs-dica-grafico strong { color: var(--fs-texto); }
+#fs-dica-grafico small { color: var(--fs-suave); font-size: 10px; text-align: right; }
 
 #fs-content #fs-inicio h2 { margin: 0 0 12px; font-size: 14px; color: var(--fs-suave); }
 

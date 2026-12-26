@@ -806,8 +806,8 @@
         linhas.push(`Erro inesperado: ${erro instanceof Error ? erro.constructor.name : "desconhecido"}`);
         // Da pilha, só função, linha e coluna do nosso script
         const pilha = String((erro && erro.stack) || "").split("\n")
-          .map((l) => l.match(/^\s*at (?:([\w$.<> ]+) \()?\S*script\.js[^:]*:(\d+):(\d+)\)?$/)).filter(Boolean).slice(0, 5);
-        for (const [, funcao, linha, coluna] of pilha) linhas.push(`  em ${funcao || "(sem nome)"}, linha ${linha}:${coluna}`);
+          .map((l) => l.match(/^\s*at (?:([\w$.<> ]+) \()?\S*?([\w-]+\.js)[^:\/]*:(\d+):(\d+)\)?$/)).filter(Boolean).slice(0, 5);
+        for (const [, funcao, arquivo, linha, coluna] of pilha) linhas.push(`  em ${funcao || "(sem nome)"}, ${arquivo} ${linha}:${coluna}`);
       }
       return linhas.join("\n");
     }
@@ -961,6 +961,67 @@
     desenharEntrada(false);
   }
 
+  // Códigos do modo códigos: [código, seletor, títulos aceitos]. São fixos: elemento
+  // novo ganha o próximo número, no fim da lista, e número antigo não é reaproveitado
+  const CODIGOS = [
+    ["bm-01", "#fs-soltar"],
+    ["bm-02", ".fs-ficha"],
+    ["bm-03", "#fs-carga"],
+    ["bm-04", "#fs-cancelar"],
+    ["bm-05", "#fs-abas button[data-valor='operacao']"],
+    ["bm-06", "#fs-abas button[data-valor='resultados']"],
+    ["bm-07", "label:has(#fs-filtro-hub)"],
+    ["bm-08", "label:has(#fs-filtro-agency)"],
+    ["bm-09", "#fs-mes"],
+    ["bm-10", ".fs-dia"],
+    ["bm-11", "#fs-aba-operacao .fs-faixa"],
+    ["bm-12", ".fs-cartao"],
+    ["bm-13", "#fs-aba-operacao .fs-numero", "ATs"],
+    ["bm-14", "#fs-aba-operacao .fs-numero", "Sem motorista"],
+    ["bm-15", "#fs-aba-operacao .fs-numero", "Em aberto"],
+    ["bm-16", "#fs-aba-operacao .fs-numero", "Socorros"],
+    ["bm-17", "#fs-aba-operacao .fs-numero", "Reutilização"],
+    ["bm-18", "#fs-aba-operacao .fs-numero", "Motoristas"],
+    ["bm-19", "#fs-aba-operacao .fs-numero", "Pedidos/TOs"],
+    ["bm-20", "#fs-aba-operacao .fs-numero", "Pedidos por AT"],
+    ["bm-21", "#fs-aba-operacao .fs-numero", "Paradas por AT"],
+    ["bm-22", "#fs-aba-operacao .fs-secao", "Não confirmadas"],
+    ["bm-23", "#fs-aba-operacao .fs-secao", "Agencies"],
+    ["bm-24", "#fs-aba-operacao .fs-secao", "Regiões"],
+    ["bm-25", "#fs-aba-operacao .fs-secao", "Veículos"],
+    ["bm-26", "#fs-aba-operacao .fs-secao", "Status"],
+    ["bm-27", "#fs-aba-operacao .fs-secao", "Motoristas com mais de uma AT"],
+    ["bm-28", ".fs-escolha[aria-label='Período']"],
+    ["bm-29", "label:has(#fs-de)"],
+    ["bm-30", "label:has(#fs-ate)"],
+    ["bm-31", ".fs-escolha[aria-label='Agrupar por']"],
+    ["bm-32", "#fs-aba-resultados .fs-numero", "ATs com ofensor"],
+    ["bm-33", "#fs-aba-resultados .fs-numero", "ATs"],
+    ["bm-34", "#fs-aba-resultados .fs-numero", "Pedidos/TOs"],
+    ["bm-35", "#fs-aba-resultados .fs-numero", "Motoristas"],
+    ["bm-36", "#fs-aba-resultados .fs-numero", "Reutilização"],
+    ["bm-37", "#fs-aba-resultados .fs-numero", "Socorros"],
+    ["bm-38", ".fs-nota"],
+    ["bm-39", ".fs-grafico", "% de ATs com ofensor"],
+    ["bm-40", ".fs-grafico", "ATs"],
+    ["bm-41", ".fs-grafico", "Pedidos/TOs"],
+    ["bm-42", ".fs-grafico", "Motoristas ativos"],
+    ["bm-43", ".fs-grafico", "Reutilização"],
+    ["bm-44", ".fs-grafico", "Socorros"],
+    ["bm-45", ".fs-grafico", "Média de ATs por dia da semana"],
+    ["bm-46", ".fs-grafico", "Participação por Agency"],
+    ["bm-47", "#fs-aba-resultados .fs-secao", "Ofensores no período"],
+    ["bm-48", "#fs-aba-resultados .fs-secao", "Agencies"],
+    ["bm-49", "#fs-aba-resultados .fs-secao", "Por dia", "Por semana", "Por mês"],
+    ["bm-50", ".fs-busca"],
+    ["bm-51", "#fs-resultado > .fs-faixa"],
+    ["bm-52", ".fs-copiar"],
+    ["bm-53", "#fs-aba-resultados .fs-faixa"],
+    ["bm-54", ".fs-cartao .fs-taxa"],
+    ["bm-55", ".fs-cartao .fs-barra"],
+    ["bm-56", ".fs-cartao-rodape"],
+  ];
+
   FS.miniApps.push({
     nome: "Block Monitor",
     descricao: "Ofensores e resultados da operação",
@@ -974,5 +1035,6 @@
       ["Filtre", "Hub e Agency valem para as duas abas. Tabelas com mais de 10 linhas têm busca."],
     ],
     significados: SIGNIFICADOS,
+    codigos: CODIGOS,
   });
 })();

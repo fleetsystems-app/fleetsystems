@@ -282,6 +282,8 @@
     }
     dica.classList.toggle("fs-frase", linhas.length === 1);
     dica.replaceChildren(...linhas.map((x, i) => criar(i || linhas.length === 1 ? "span" : "strong", "", x)));
+    const codigo = window.FleetSystems.codigoDe(alvo); // vazio com o modo códigos desligado
+    if (codigo) dica.appendChild(criar("small", "", codigo));
     dica.hidden = false;
     const a = alvo.getBoundingClientRect(), j = janela.getBoundingClientRect(), d = dica.getBoundingClientRect();
     dica.style.left = Math.max(8, Math.min(a.left + a.width / 2 - d.width / 2, j.right - d.width - 8) - j.left) + "px";
