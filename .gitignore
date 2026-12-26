@@ -1,0 +1,6 @@
+# Dados reais e contexto ficam só no computador
+tests/
+docs/context/
+*.csv
+*.xlsx
+*.zip

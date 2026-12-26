@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FleetSystems</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px "Segoe UI", Roboto, sans-serif; }
+    #abrir { padding: 12px 26px; background: #ee4d2d; border: 0; border-radius: 12px; color: #121417; font: inherit; font-weight: 700; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <button id="abrir" type="button">Abrir FleetSystems</button>
+  <script>
+    // Igual ao favorito: busca sempre a versão mais nova
+    function abrir() {
+      const s = document.createElement("script");
+      s.src = "script.js?v=" + Date.now();
+      document.body.appendChild(s);
+    }
+    document.getElementById("abrir").addEventListener("click", abrir);
+    abrir();
+  </script>
+</body>
+</html>
