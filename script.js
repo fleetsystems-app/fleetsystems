@@ -5,6 +5,7 @@
   const ARQUIVOS = [
     "comum.js",
     "miniapps/block-monitor/block-monitor.js",
+    "miniapps/atrasos/atrasos.js",
   ];
 
   if (document.getElementById("fs-overlay-backdrop") || window.fsCarregando) return;
@@ -50,7 +51,10 @@
     fundo.innerHTML = `
       <div id="fs-overlay-modal" role="dialog" aria-label="FleetSystems">
         <div id="fs-header">
-          <span id="fs-logo">Fleet<span>Systems</span></span>
+          <div id="fs-topo-esquerda">
+            <button id="fs-recolher" type="button" aria-controls="fs-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
+            <span id="fs-logo">Fleet<span>Systems</span></span>
+          </div>
           <div id="fs-topo-direita">
             <span id="fs-marca-topo">Shopee | Fleet
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h12v11H2zM14 10h4.5l3.5 3.8V17h-8z"/><circle cx="7" cy="17.5" r="2.2"/><circle cx="17.5" cy="17.5" r="2.2"/></svg>
@@ -65,8 +69,8 @@
         </div>
         <div id="fs-corpo">
           <div id="fs-menu">
-            <button id="fs-todas" type="button"><span>Todas</span><span>${FS.miniApps.length}</span></button>
-            <div id="fs-credito"><strong>FleetSystems ${FS.versao}</strong><span>by Gilberto.Oliveira</span><span>LRN-04</span><span id="fs-modo" hidden>Códigos ligados</span></div>
+            <button id="fs-todas" type="button"><span>Apps</span><span>${FS.miniApps.length}</span></button>
+            <div id="fs-credito"><strong>FleetSystems ${FS.versao}</strong><span>Gilberto.Oliveira</span><span>LRN-04</span><span id="fs-modo" hidden>Códigos ligados</span></div>
           </div>
           <div id="fs-content">
             <div id="fs-inicio">
@@ -96,6 +100,7 @@
       cartao.type = "button";
       const icone = criar("span", "fs-icone");
       icone.innerHTML = app.icone;
+      icone.style.background = `linear-gradient(145deg, ${app.cores.join(", ")})`;
       const textos = criar("span", "fs-app-textos");
       textos.append(criar("strong", "", app.nome), criar("span", "", app.descricao));
       cartao.append(icone, textos);
@@ -139,6 +144,23 @@
       const novo = janela.dataset.tema === "claro" ? "escuro" : "claro";
       aplicarTema(novo);
       try { localStorage.setItem("fs-tema", novo); } catch (erro) { /* vale só até fechar */ }
+    });
+
+    // Menu lateral recolhido ou aberto. O navegador guarda a escolha
+    function recolherMenu(recolhido) {
+      const texto = recolhido ? "Abrir o menu lateral" : "Recolher o menu lateral";
+      pegar("fs-menu").hidden = recolhido;
+      pegar("fs-recolher").setAttribute("aria-expanded", !recolhido);
+      pegar("fs-recolher").setAttribute("aria-label", texto);
+      comDica(pegar("fs-recolher"), texto + ".");
+    }
+    let menuGuardado = null;
+    try { menuGuardado = localStorage.getItem("fs-menu"); } catch (erro) { /* bloqueado: começa aberto */ }
+    recolherMenu(menuGuardado === "recolhido");
+    pegar("fs-recolher").addEventListener("click", () => {
+      const recolher = !pegar("fs-menu").hidden;
+      recolherMenu(recolher);
+      try { localStorage.setItem("fs-menu", recolher ? "recolhido" : "aberto"); } catch (erro) { /* vale só até fechar */ }
     });
 
     // Ajuda: tutorial e significado dos números de cada mini app
@@ -202,6 +224,7 @@
       ["fs-05", "#fs-close-btn"], ["fs-06", "#fs-todas"], ["fs-07", "#fs-credito"], ["fs-08", ".fs-app"],
       ["fs-09", ".fs-tela-topo .fs-voltar"], ["fs-10", ".fs-tela-topo h1"], ["fs-11", "#fs-inicio h2"],
       ["fs-12", "#fs-menu"], ["fs-13", "#fs-ajuda"], ["fs-14", "#fs-ajuda .fs-voltar"], ["fs-15", "#fs-aviso"],
+      ["fs-16", "#fs-recolher"],
     ];
     const MARCA_CODIGOS = "fs-codigos";
     let modoCodigos = false;

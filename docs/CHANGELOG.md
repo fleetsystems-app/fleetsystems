@@ -2,6 +2,16 @@
 
 ## [Não lançado]
 
+* Mini app **Atrasos**, pelos minutos de atraso contra a onda da Rua:
+  * **Escalados:** cartões dos 10 maiores ofensores da 1ª viagem que estão convocados.
+  * **Ranking:** 1ª viagem ou todas, equipe parada por falta de motorista e início real de cada turno.
+  * **Reutilização:** quem carrega de manhã e volta à tarde.
+  * **Fantasmas:** quem entra na fila e não carrega, ou não está pronto quando é chamado.
+* Arquivo errado não trava mais a importação: os certos seguem e ele aparece como ignorado.
+* Menu lateral pode ser recolhido, "Todas" virou "Apps" e os mini apps têm ícones novos.
+* Área de importar mostra o nome e as colunas de cada arquivo esperado, e marca o que já foi solto.
+* Arquivos são reconhecidos pelas colunas também dentro do ZIP.
+
 * Modo códigos: mostra na dica o código fixo de cada elemento. Fica desligado por padrão.
 * Corrigido: o diagnóstico voltou a indicar o arquivo e a linha do erro.
 

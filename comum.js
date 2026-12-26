@@ -173,6 +173,131 @@
     };
   }
 
+  // Lê um CSV aos poucos. Na memória fica só o que o mini app guarda, nunca o arquivo inteiro
+  async function lerParte(parte, criarLeitor, avancar, cancelado) {
+    // Se não for UTF-8, começa de novo como windows-1252
+    for (const codificacao of ["utf-8", "windows-1252"]) {
+      const texto = new TextDecoder(codificacao, { fatal: codificacao === "utf-8" });
+      const itens = new Map();
+      const leitor = criarLeitor(itens);
+      let lidos = 0, saidos = 0, pausa = performance.now(), outraCodificacao = false;
+
+      let fluxo = parte.blob.stream().pipeThrough(new TransformStream({
+        transform(pedaco, saida) { lidos += pedaco.length; saida.enqueue(pedaco); },
+      }));
+      if (parte.compactado) fluxo = fluxo.pipeThrough(new DecompressionStream("deflate-raw"));
+      const fonte = fluxo.getReader();
+      try {
+        for (;;) {
+          let pedaco;
+          try {
+            pedaco = await fonte.read();
+          } catch (erro) {
+            throw parte.nome ? estragado() : new Falha("não foi possível ler. Escolha o arquivo de novo.");
+          }
+          if (cancelado()) throw new Cancelado();
+          let trecho;
+          try {
+            trecho = pedaco.done ? texto.decode() : texto.decode(pedaco.value, { stream: true });
+          } catch (erro) {
+            outraCodificacao = true;
+            break;
+          }
+          leitor.receber(trecho);
+          if (pedaco.done) break;
+          saidos += pedaco.value.length;
+          if (performance.now() - pausa > 40) {
+            avancar(lidos);
+            await respirar();
+            pausa = performance.now();
+          }
+        }
+      } finally {
+        fonte.cancel().catch(() => {});
+      }
+      if (outraCodificacao) continue;
+      if (saidos !== parte.tamanho) throw parte.nome ? estragado() : new Falha("não foi possível ler inteiro. Escolha o arquivo de novo.");
+      leitor.terminar();
+      return itens;
+    }
+  }
+
+  // Junta os itens de todos os arquivos de um tipo. Lê do mais recente para o mais
+  // antigo e fica com a primeira ocorrência, então vale o arquivo mais recente.
+  // criarLeitor(itens) devolve um leitorCsv que guarda cada item no Map, por chave.
+  // progresso(fração, número do arquivo, total de arquivos)
+  async function lerArquivos(arquivos, { criarLeitor, rotulo, vazio }, progresso, cancelado) {
+    const ordem = [...arquivos].sort((a, b) => b.lastModified - a.lastModified);
+    const total = ordem.reduce((soma, f) => soma + f.size, 0) || 1;
+    const itens = new Map();
+    let csvs = 0, repetidas = 0, anteriores = 0, maior = 0;
+    for (const [i, arquivo] of ordem.entries()) {
+      let feitos = 0;
+      const avancar = (lidos) => {
+        maior = Math.max(maior, (anteriores + Math.min(feitos + lidos, arquivo.size)) / total);
+        progresso(maior, i + 1, ordem.length);
+      };
+      avancar(0);
+      try {
+        const partes = ehZip(await lerBytes(arquivo.slice(0, 4)))
+          ? abrirZip(await lerBytes(arquivo))
+          : [{ nome: "", data: 0, tamanho: arquivo.size, compactado: false, blob: arquivo }];
+        partes.sort((a, b) => b.data - a.data);
+        for (const parte of partes) {
+          let lidas;
+          try {
+            lidas = await lerParte(parte, criarLeitor, avancar, cancelado);
+          } catch (e) {
+            if (e instanceof Falha && parte.nome) e.message = `${parte.nome}: ${e.message}`;
+            throw e;
+          }
+          feitos += parte.blob.size;
+          csvs++;
+          for (const [chave, item] of lidas) {
+            if (itens.has(chave)) repetidas++;
+            else itens.set(chave, item);
+          }
+        }
+      } catch (e) {
+        if (e instanceof Falha) e.message = `${rotulo} (${arquivo.name}): ${e.message}`;
+        throw e;
+      }
+      anteriores += arquivo.size;
+    }
+    // O SPX pode mandar um CSV só com o cabeçalho junto com os outros
+    if (!itens.size) throw new Falha(`${rotulo}: ${vazio}`);
+    return { itens: [...itens.values()], csvs, repetidas, ordem };
+  }
+
+  // Títulos das colunas, em minúsculas, para descobrir de que tipo é o arquivo.
+  // Em um ZIP, olha o primeiro CSV de dentro
+  async function lerTitulos(arquivo) {
+    let blob = arquivo;
+    const zip = ehZip(await lerBytes(arquivo.slice(0, 4)));
+    if (zip) {
+      const [csv] = abrirZip(await lerBytes(arquivo));
+      blob = csv.compactado ? { stream: () => csv.blob.stream().pipeThrough(new DecompressionStream("deflate-raw")) } : csv.blob;
+    }
+    const fonte = blob.stream().getReader();
+    const pedacos = [];
+    let tamanho = 0;
+    try {
+      while (tamanho < 4096) {
+        const { done, value } = await fonte.read();
+        if (done) break;
+        pedacos.push(value);
+        tamanho += value.length;
+      }
+    } catch (erro) {
+      throw zip ? estragado() : new Falha("não foi possível ler. Escolha o arquivo de novo.");
+    } finally {
+      fonte.cancel().catch(() => {});
+    }
+    const primeira = decodificar(new Uint8Array(await new Blob(pedacos).arrayBuffer()).slice(0, 4096)).split(/\r?\n/, 1)[0];
+    const separador = [",", ";", "\t"].sort((x, y) => primeira.split(y).length - primeira.split(x).length)[0];
+    return { zip, titulos: primeira.split(separador).map((t) => t.replace(/^\ufeff/, "").replace(/^"|"$/g, "").trim().replace(/\s+/g, " ").toLowerCase()) };
+  }
+
   // ---------------------------------------------------------------- datas e textos
 
   const informado = (valor) => (valor && valor !== "-" ? valor : "Não informado");
@@ -410,7 +535,258 @@
     };
   }
 
+  // ---------------------------------------------------------------- área de importar
+
+  // Área de importar, igual em todos os mini apps: soltar arquivos, lista do que é
+  // esperado, barra de carregamento, erros e diagnóstico.
+  // esperados: [{ tipo, rotulo, arquivo, colunas, varios }]
+  // reconhecer(arquivo) devolve { tipo } ou { motivo }
+  // processar(arquivos por tipo, { etapa, progresso, velha }) devolve { mostrar, dicas }
+  function areaDeArquivos(painel, { fundo, conteudo }, { nome, dica: dicaSoltar, chamar, esperados, reconhecer, processar }) {
+    painel.innerHTML = `
+      <div id="fs-entrada">
+        <label id="fs-soltar">
+          <input id="fs-arquivos" type="file" accept=".csv,.zip" multiple>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4"/></svg>
+          <strong id="fs-chamada"></strong>
+        </label>
+        <ul id="fs-esperados"></ul>
+        <div id="fs-escolhidos"></div>
+      </div>
+      <div id="fs-ignorados" hidden></div>
+      <div id="fs-area">
+        <div id="fs-resultado"></div>
+        <div id="fs-carga" hidden>
+          <strong>Carregando dados, aguarde um pouco!</strong>
+          <div id="fs-progresso">
+            <div id="fs-trilho" role="progressbar" aria-label="Carregando dados" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+            <span id="fs-porcento"></span>
+          </div>
+          <span id="fs-qual"></span>
+          <button id="fs-cancelar" type="button">Cancelar</button>
+        </div>
+      </div>
+    `;
+    const area = painel.querySelector("#fs-area");
+    const carga = painel.querySelector("#fs-carga");
+    const trilho = painel.querySelector("#fs-trilho");
+    const entrada = painel.querySelector("#fs-entrada");
+    const campo = painel.querySelector("#fs-arquivos");
+    const chamada = painel.querySelector("#fs-chamada");
+    const escolhidos = painel.querySelector("#fs-escolhidos");
+    const ignorados = painel.querySelector("#fs-ignorados");
+    const listaEsperados = painel.querySelector("#fs-esperados");
+    comDica(painel.querySelector("#fs-soltar"), dicaSoltar);
+    const resultado = painel.querySelector("#fs-resultado");
+    let itens = []; // { arquivo, tipo } ou { arquivo, motivo }
+    let vez = 0; // descarta uma análise que ficou velha
+    let naTela = null; // arquivos e dica do resultado que está na tela
+    let fila = Promise.resolve();
+
+    let etapa = "", feito = 0; // para o diagnóstico: o que estava sendo feito
+
+    // Só dados técnicos: nada de nome, ID, AT, Agency ou nome de arquivo. A
+    // mensagem de um erro inesperado fica de fora porque pode citar um dado
+    function diagnostico(erro) {
+      const navegador = (navigator.userAgent.match(/(Edg|Chrome|Firefox|Version)\/\d+/) || ["desconhecido"])[0].replace("/", " ");
+      const contar = (teste) => itens.filter(teste).length;
+      const mega = itens.reduce((soma, i) => soma + i.arquivo.size, 0) / 1048576;
+      const linhas = [
+        `FleetSystems ${window.FleetSystems.versao} · ${nome} · ${navegador}`,
+        `Arquivos: ${itens.length} (${esperados.map((x) => `${x.rotulo} ${contar((i) => i.tipo === x.tipo)}`).join(", ")}, recusados ${contar((i) => !i.tipo)}; ` +
+          `ZIP ${contar((i) => /\.zip$/i.test(i.arquivo.name))}) · ${decimal(mega)} MB`,
+        `Etapa: ${etapa}${etapa.startsWith("leitura") ? `, ${feito}%` : ""}`,
+      ];
+      if (erro instanceof Falha) linhas.push(`Erro previsto: ${erro.tecnico}`);
+      else {
+        linhas.push(`Erro inesperado: ${erro instanceof Error ? erro.constructor.name : "desconhecido"}`);
+        // Da pilha, só função, linha e coluna do nosso script
+        const pilha = String((erro && erro.stack) || "").split("\n")
+          .map((l) => l.match(/^\s*at (?:([\w$.<> ]+) \()?\S*?([\w-]+\.js)[^:\/]*:(\d+):(\d+)\)?$/)).filter(Boolean).slice(0, 5);
+        for (const [, funcao, arquivo, linha, coluna] of pilha) linhas.push(`  em ${funcao || "(sem nome)"}, ${arquivo} ${linha}:${coluna}`);
+      }
+      return linhas.join("\n");
+    }
+
+    // Faixa de aviso com o botão Copiar diagnóstico
+    function montarAviso(texto, erro) {
+      const faixa = criar("div", "fs-faixa fs-atencao");
+      faixa.setAttribute("role", "alert");
+      faixa.appendChild(criar("strong", "", texto));
+      const conteudoCopiado = diagnostico(erro);
+      const botao = criar("button", "fs-copiar", "Copiar diagnóstico");
+      botao.type = "button";
+      const ficou = criar("span");
+      ficou.setAttribute("role", "status");
+      const previa = criar("pre", "", conteudoCopiado);
+      previa.hidden = true;
+      botao.addEventListener("click", async () => {
+        previa.hidden = false; // mostra exatamente o que foi copiado
+        try {
+          await navigator.clipboard.writeText(conteudoCopiado);
+          ficou.textContent = "Copiado. Só dados técnicos:";
+        } catch (falhou) { // o navegador ou o portal não deixou
+          getSelection().selectAllChildren(previa);
+          ficou.textContent = "Aperte Ctrl+C para copiar:";
+        }
+      });
+      const linha = criar("div", "fs-diagnostico");
+      linha.append(botao, ficou);
+      faixa.append(linha, previa);
+      return faixa;
+    }
+
+    function falhou(erro, onde) {
+      if (onde) etapa = onde;
+      limparTela();
+      desenharEntrada(false);
+      resultado.replaceChildren(montarAviso(erro instanceof Falha ? erro.message : "Erro inesperado.", erro));
+    }
+
+    function desenharEntrada(pronto, dica) {
+      entrada.classList.toggle("fs-compacta", pronto);
+      const tem = (x) => itens.some((i) => i.tipo === x.tipo);
+      chamada.textContent = pronto ? "Adicionar" : chamar(esperados.filter((x) => !tem(x)).map((x) => x.tipo));
+      listaEsperados.hidden = pronto;
+      listaEsperados.replaceChildren(...esperados.map((x) => {
+        const linha = criar("li", tem(x) ? "fs-tem" : "");
+        const marca = criar("i", "", tem(x) ? "✓" : "");
+        marca.setAttribute("role", "img");
+        marca.setAttribute("aria-label", tem(x) ? "Já escolhido" : "Falta");
+        linha.append(marca, criar("strong", "", x.rotulo), criar("code", "", x.arquivo), criar("span", "", "Colunas: " + x.colunas.join(", ")));
+        return linha;
+      }));
+      desenharIgnorados();
+      escolhidos.replaceChildren(...itens.filter((i) => i.tipo).map((item) => {
+        const ficha = criar("span", "fs-ficha");
+        const tirar = criar("button", "", "×");
+        tirar.type = "button";
+        tirar.setAttribute("aria-label", "Remover " + item.arquivo.name);
+        tirar.addEventListener("click", () => { itens = itens.filter((i) => i !== item); atualizar(); });
+        ficha.append(criar("b", "", esperados.find((x) => x.tipo === item.tipo).rotulo), criar("span", "", item.arquivo.name), tirar);
+        comDica(ficha, item.arquivo.name + (dica && dica[item.tipo] ? ". " + dica[item.tipo] : ""));
+        return ficha;
+      }));
+    }
+
+    // Com um resultado na tela, ele fica ofuscado e sem clique durante a carga
+    function carregar(ligado) {
+      carga.hidden = !ligado;
+      area.setAttribute("aria-busy", ligado);
+      resultado.inert = ligado;
+      area.classList.toggle("fs-ofuscada", ligado && !!naTela);
+    }
+    function progresso(fracao, numero, total) {
+      const valor = Math.min(99, Math.floor(fracao * 100)); // 100% só quando o resultado aparece
+      feito = valor;
+      trilho.firstElementChild.style.width = valor + "%";
+      trilho.setAttribute("aria-valuenow", valor);
+      painel.querySelector("#fs-porcento").textContent = valor + "%";
+      painel.querySelector("#fs-qual").textContent = total > 1 ? `Arquivo ${numero} de ${total}` : "";
+    }
+    // Volta ao que estava na tela antes desta carga
+    function cancelar() {
+      vez++;
+      itens = naTela ? naTela.itens : [];
+      carregar(false);
+      desenharEntrada(!!naTela, naTela && naTela.dica);
+      campo.focus();
+    }
+    painel.querySelector("#fs-cancelar").addEventListener("click", cancelar);
+
+    function limparTela() {
+      naTela = null;
+      resultado.replaceChildren(); // evita mostrar o resultado de outros arquivos
+      carregar(false);
+    }
+
+    // Arquivo errado não trava: os certos seguem e ele aparece como ignorado
+    function desenharIgnorados() {
+      const recusados = itens.filter((i) => !i.tipo);
+      ignorados.hidden = !recusados.length;
+      ignorados.replaceChildren();
+      if (!recusados.length) return;
+      const [primeiro] = recusados;
+      const faixa = montarAviso(plural(recusados.length, "arquivo ignorado", "arquivos ignorados"), new Falha(primeiro.motivo, primeiro.tecnico));
+      faixa.setAttribute("role", "status");
+      const lista = criar("ul");
+      lista.append(...recusados.map((i) => criar("li", "", `${i.arquivo.name}: ${i.motivo}`)));
+      faixa.querySelector("strong").after(lista);
+      const tirar = criar("button", "fs-copiar", "Dispensar");
+      tirar.type = "button";
+      tirar.addEventListener("click", () => { itens = itens.filter((i) => i.tipo); atualizar(); });
+      faixa.querySelector(".fs-copiar").after(tirar);
+      ignorados.appendChild(faixa);
+    }
+
+    async function atualizar() {
+      const minha = ++vez;
+      const velha = () => minha !== vez || !fundo.isConnected;
+      const certos = (lista) => lista.filter((i) => i.tipo);
+      // Só mudaram os ignorados: o resultado da tela continua valendo
+      if (naTela && certos(itens).length === certos(naTela.itens).length && certos(itens).every((i) => naTela.itens.includes(i))) {
+        naTela.itens = itens;
+        carregar(false);
+        desenharEntrada(true, naTela.dica);
+        return;
+      }
+      const porTipo = Object.fromEntries(esperados.map((x) => [x.tipo, itens.filter((i) => i.tipo === x.tipo).map((i) => i.arquivo)]));
+      if (esperados.some((x) => !porTipo[x.tipo].length)) {
+        limparTela();
+        etapa = "escolha dos arquivos";
+        desenharEntrada(false);
+        return;
+      }
+
+      desenharEntrada(true);
+      progresso(0, 1, 1);
+      carregar(true);
+      conteudo.scrollTop = 0;
+      try {
+        const { mostrar, dicas: dica } = await processar(porTipo, {
+          etapa: (texto) => { etapa = texto; },
+          progresso: (...p) => { if (!velha()) progresso(...p); },
+          velha,
+        });
+        if (velha()) return;
+        etapa = "montagem da tela";
+        mostrar(resultado, falhou);
+        naTela = { itens, dica };
+        carregar(false);
+        desenharEntrada(true, dica);
+      } catch (erro) {
+        if (!velha()) falhou(erro);
+      }
+    }
+
+    // Tipos com "varios" se acumulam; nos outros, o novo substitui o anterior
+    async function receber(arquivos) {
+      for (const arquivo of arquivos) {
+        const item = { arquivo, ...(await reconhecer(arquivo)) };
+        const igual = (i) => i.arquivo.name === arquivo.name && i.arquivo.size === arquivo.size &&
+          i.arquivo.lastModified === arquivo.lastModified;
+        itens = [...itens.filter((i) => !igual(i) && !(item.tipo && i.tipo === item.tipo && !esperados.find((x) => x.tipo === item.tipo).varios)), item];
+      }
+      atualizar(); // sem esperar: soltar mais arquivos recomeça a carga
+    }
+    function adicionar(lista) {
+      const arquivos = [...lista];
+      if (arquivos.length) fila = fila.then(() => receber(arquivos));
+    }
+
+    campo.addEventListener("change", () => { adicionar(campo.files); campo.value = ""; });
+    // Dá para soltar em qualquer lugar da janela enquanto o mini app está aberto
+    fundo.addEventListener("dragover", () => entrada.classList.add("fs-sobre"));
+    fundo.addEventListener("dragleave", (e) => { if (!fundo.contains(e.relatedTarget)) entrada.classList.remove("fs-sobre"); });
+    fundo.addEventListener("drop", (e) => {
+      entrada.classList.remove("fs-sobre");
+      if (painel.offsetParent) adicionar(e.dataTransfer.files);
+    });
+    desenharEntrada(false);
+  }
+
   Object.assign(window.FleetSystems, {
+    lerArquivos, lerTitulos, areaDeArquivos,
     Falha, ehZip, decodificar, lerBytes, estragado, abrirZip, Cancelado,
     respirar, leitorCsv, informado, dataBr, paraData, paraDia, somarAoDia,
     diaDaSemana, MESES, SEMANA, grupoDoDia, n, pct, pct1,

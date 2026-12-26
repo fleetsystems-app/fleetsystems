@@ -74,7 +74,7 @@
   text-align: left;
 }
 #fs-overlay-modal * { box-sizing: border-box; }
-#fs-overlay-modal [hidden] { display: none; }
+#fs-overlay-modal [hidden] { display: none !important; }
 #fs-overlay-modal button { font: inherit; cursor: pointer; }
 
 #fs-header {
@@ -94,6 +94,10 @@
 #fs-header svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #fs-ajuda-btn { width: 38px; height: 38px; background: var(--fs-caixa); border: 1px solid var(--fs-linha); border-radius: 10px; color: var(--fs-texto2); font-size: 17px !important; font-weight: 700 !important; }
 #fs-ajuda-btn:hover { border-color: var(--fs-laranja); }
+#fs-topo-esquerda { display: flex; align-items: center; gap: 12px; }
+#fs-recolher { width: 38px; height: 38px; padding: 9px; background: transparent; border: 1px solid transparent; border-radius: 10px; color: var(--fs-suave); }
+#fs-recolher:hover { background: var(--fs-caixa); border-color: var(--fs-linha); color: var(--fs-texto); }
+#fs-recolher svg { display: block; width: 18px; height: 18px; }
 #fs-tema { width: 38px; height: 38px; padding: 9px; background: var(--fs-caixa); border: 1px solid var(--fs-linha); border-radius: 10px; color: var(--fs-texto2); }
 #fs-tema:hover { border-color: var(--fs-laranja); }
 #fs-tema svg { display: block; width: 18px; height: 18px; }
@@ -153,17 +157,19 @@
   text-align: left;
 }
 #fs-content .fs-app:hover { border-color: var(--fs-laranja); }
-#fs-content .fs-icone { flex: 0 0 44px; height: 44px; padding: 8px; background: #ff5a1f; border-radius: 10px; }
+#fs-content .fs-icone { flex: 0 0 52px; height: 52px; padding: 10px; border-radius: 15px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.35); }
 #fs-content .fs-icone svg {
   display: block;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   fill: none;
   stroke: #ffffff;
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+#fs-content .fs-icone .fs-cheio { fill: #ffffff; stroke: none; }
+#fs-content .fs-icone .fs-fundo { fill: var(--fs-tinta, #e0301e); stroke: none; }
 #fs-content .fs-app-textos strong { display: block; font-size: 15px; }
 #fs-content .fs-app-textos span { color: var(--fs-suave); font-size: 13px; }
 
@@ -202,6 +208,12 @@
 #fs-soltar svg { width: 36px; height: 36px; fill: none; stroke: var(--fs-laranja); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #fs-escolhidos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 #fs-entrada { position: relative; }
+#fs-content #fs-esperados { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+#fs-content #fs-esperados li { display: grid; grid-template-columns: 20px 100px 250px 1fr; align-items: center; gap: 4px 12px; margin: 0; padding: 8px 14px; background: var(--fs-caixa); border: 1px solid var(--fs-linha); border-radius: 10px; color: var(--fs-suave); font-size: 13px; }
+#fs-esperados i { width: 18px; height: 18px; border: 1px solid var(--fs-linha2); border-radius: 50%; color: #ffffff; font-size: 12px; font-style: normal; line-height: 16px; text-align: center; }
+#fs-esperados .fs-tem i { background: var(--fs-verde); border-color: var(--fs-verde); }
+#fs-esperados strong { color: var(--fs-texto); }
+#fs-esperados code { color: var(--fs-texto2); font: 12px/1.5 Consolas, monospace; overflow-wrap: anywhere; }
 .fs-compacta { display: flex; align-items: flex-start; gap: 12px; }
 .fs-compacta #fs-soltar { flex: none; flex-direction: row; gap: 6px; min-height: 0; padding: 5px 14px; border-width: 1px; border-radius: 999px; font-size: 13px; }
 .fs-compacta #fs-soltar svg { width: 15px; height: 15px; }
@@ -222,7 +234,9 @@
 #fs-content .fs-ficha span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #fs-content .fs-ficha button { flex: none; width: 24px; height: 24px; padding: 0; background: transparent; border: none; border-radius: 50%; color: var(--fs-suave); line-height: 1; }
 #fs-content .fs-ficha button:hover { background: var(--fs-linha); color: var(--fs-texto); }
-#fs-content .fs-recusada { border-color: var(--fs-ambar); }
+#fs-content #fs-ignorados .fs-faixa { margin: 12px 0 0; padding: 10px 16px; }
+#fs-content #fs-ignorados strong { font-size: 14px; }
+#fs-content #fs-ignorados ul { margin: 2px 0 0; padding: 0; list-style: none; color: var(--fs-texto2); font-size: 13px; }
 
 /* Carregamento */
 #fs-area { position: relative; }
@@ -331,6 +345,12 @@
 #fs-content .fs-taxa strong { font-size: 32px; line-height: 1.1; color: var(--fs-vermelho-texto); }
 #fs-content .fs-barra { height: 6px; margin: 8px 0; background: var(--fs-linha); border-radius: 999px; overflow: hidden; }
 #fs-content .fs-barra div { height: 100%; background: var(--fs-vermelho); border-radius: 999px; }
+#fs-content .fs-viagens { display: grid; gap: 6px; margin-top: 12px; }
+#fs-content .fs-viagem { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--fs-realce); border-radius: 10px; color: var(--fs-texto2); font-size: 13px; }
+#fs-content .fs-viagem strong { font-size: 16px; color: var(--fs-texto); }
+#fs-content .fs-selos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+#fs-content .fs-viagem .fs-selo { margin-left: auto; }
+#fs-content .fs-selo.fs-suave { background: var(--fs-atencao); color: var(--fs-texto); }
 #fs-content .fs-cartao-rodape { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--fs-linha); color: var(--fs-suave); font-size: 12px; }
 
 #fs-content .fs-resumo { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 12px; margin-bottom: 12px; }
@@ -361,10 +381,12 @@
 #fs-content .fs-escolha button { padding: 4px 12px; background: transparent; border: none; border-radius: 7px; color: var(--fs-suave); font-size: 13px; font-weight: 600; }
 #fs-content .fs-escolha button:hover { color: var(--fs-texto); }
 #fs-content .fs-escolha .fs-ativo { background: var(--fs-laranja-fundo); color: var(--fs-laranja-texto); }
-#fs-content #fs-abas button { padding: 7px 20px; font-size: 14px; }
+#fs-content #fs-abas button, #fs-content .fs-abas button { padding: 7px 20px; font-size: 14px; }
 #fs-content .fs-controles { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 16px 0; }
 #fs-content .fs-intervalo { display: flex; gap: 12px; }
 #fs-content .fs-intervalo label { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--fs-suave); font-size: 13px; font-weight: 400; }
+#fs-content #fs-at-ranking .fs-secao[data-titulo="Ranking de atrasos"] .fs-tabela { max-height: 460px; }
+#fs-content .fs-vazia { margin: 0 16px 14px; color: var(--fs-suave); }
 #fs-content .fs-busca { display: flex; align-items: center; gap: 12px; margin: 0 16px 10px; }
 #fs-content .fs-busca input { flex: 0 1 280px; width: 280px; cursor: text; }
 #fs-content .fs-nota { margin: 0 0 12px; }
@@ -407,5 +429,7 @@
 @media (max-width: 700px) {
   #fs-overlay-modal { width: 94vw; height: 92vh; }
   #fs-corpo { flex-direction: column; }
+  #fs-content #fs-esperados li { grid-template-columns: 20px 1fr; }
+  #fs-esperados code, #fs-esperados span { grid-column: 2; }
   #fs-menu { flex: none; gap: 8px; border-right: none; border-bottom: 1px solid var(--fs-linha); }
 }

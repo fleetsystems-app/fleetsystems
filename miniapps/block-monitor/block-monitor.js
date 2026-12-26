@@ -3,10 +3,10 @@
 (function () {
   const FS = window.FleetSystems;
   const {
-    Falha, ehZip, decodificar, lerBytes, estragado, abrirZip, Cancelado,
-    respirar, leitorCsv, informado, dataBr, paraData, somarAoDia, diaDaSemana,
-    MESES, SEMANA, grupoDoDia, n, pct, pct1, decimal,
-    plural, criar, graficoBarras, comDica, escolhaUnica,
+    lerArquivos, lerTitulos, areaDeArquivos, Falha, ehZip, decodificar, lerBytes,
+    leitorCsv, informado, dataBr, paraData, somarAoDia, diaDaSemana, MESES,
+    SEMANA, grupoDoDia, n, pct, pct1, decimal, plural,
+    criar, graficoBarras, comDica, escolhaUnica,
   } = FS;
 
   // ---------------------------------------------------------------- leitura
@@ -22,100 +22,6 @@
     }
   }
 
-  // Lê um CSV do SPX aos poucos. Na memória ficam só as ATs, nunca o arquivo inteiro
-  async function lerParte(parte, avancar, cancelado) {
-    // Se não for UTF-8, começa de novo como windows-1252
-    for (const codificacao of ["utf-8", "windows-1252"]) {
-      const texto = new TextDecoder(codificacao, { fatal: codificacao === "utf-8" });
-      const ats = new Map();
-      const leitor = leitorDeAts(ats);
-      let lidos = 0, saidos = 0, pausa = performance.now(), outraCodificacao = false;
-
-      let fluxo = parte.blob.stream().pipeThrough(new TransformStream({
-        transform(pedaco, saida) { lidos += pedaco.length; saida.enqueue(pedaco); },
-      }));
-      if (parte.compactado) fluxo = fluxo.pipeThrough(new DecompressionStream("deflate-raw"));
-      const fonte = fluxo.getReader();
-      try {
-        for (;;) {
-          let pedaco;
-          try {
-            pedaco = await fonte.read();
-          } catch (erro) {
-            throw parte.nome ? estragado() : new Falha("não foi possível ler. Escolha o arquivo de novo.");
-          }
-          if (cancelado()) throw new Cancelado();
-          let trecho;
-          try {
-            trecho = pedaco.done ? texto.decode() : texto.decode(pedaco.value, { stream: true });
-          } catch (erro) {
-            outraCodificacao = true;
-            break;
-          }
-          leitor.receber(trecho);
-          if (pedaco.done) break;
-          saidos += pedaco.value.length;
-          if (performance.now() - pausa > 40) {
-            avancar(lidos);
-            await respirar();
-            pausa = performance.now();
-          }
-        }
-      } finally {
-        fonte.cancel().catch(() => {});
-      }
-      if (outraCodificacao) continue;
-      if (saidos !== parte.tamanho) throw parte.nome ? estragado() : new Falha("não foi possível ler inteiro. Escolha o arquivo de novo.");
-      leitor.terminar();
-      return ats;
-    }
-  }
-
-  // Junta as ATs de todos os arquivos do SPX. Lê do mais recente para o mais
-  // antigo e fica com a primeira ocorrência, então vale o arquivo mais recente.
-  // progresso(fração, número do arquivo, total de arquivos)
-  async function lerSpx(arquivos, progresso, cancelado) {
-    const ordem = [...arquivos].sort((a, b) => b.lastModified - a.lastModified);
-    const total = ordem.reduce((soma, f) => soma + f.size, 0) || 1;
-    const ats = new Map();
-    let csvs = 0, repetidas = 0, anteriores = 0, maior = 0;
-    for (const [i, arquivo] of ordem.entries()) {
-      let feitos = 0;
-      const avancar = (lidos) => {
-        maior = Math.max(maior, (anteriores + Math.min(feitos + lidos, arquivo.size)) / total);
-        progresso(maior, i + 1, ordem.length);
-      };
-      avancar(0);
-      try {
-        const partes = ehZip(await lerBytes(arquivo.slice(0, 4)))
-          ? abrirZip(await lerBytes(arquivo))
-          : [{ nome: "", data: 0, tamanho: arquivo.size, compactado: false, blob: arquivo }];
-        partes.sort((a, b) => b.data - a.data);
-        for (const parte of partes) {
-          let lidas;
-          try {
-            lidas = await lerParte(parte, avancar, cancelado);
-          } catch (e) {
-            if (e instanceof Falha && parte.nome) e.message = `${parte.nome}: ${e.message}`;
-            throw e;
-          }
-          feitos += parte.blob.size;
-          csvs++;
-          for (const [codigo, at] of lidas) {
-            if (ats.has(codigo)) repetidas++;
-            else ats.set(codigo, at);
-          }
-        }
-      } catch (e) {
-        if (e instanceof Falha) e.message = `Arquivo do SPX (${arquivo.name}): ${e.message}`;
-        throw e;
-      }
-      anteriores += arquivo.size;
-    }
-    // O SPX pode mandar um CSV só com o cabeçalho junto com os outros
-    if (!ats.size) throw new Falha("Arquivo do SPX: não há ATs nos arquivos escolhidos.");
-    return { ats: [...ats.values()], csvs, repetidas, ordem };
-  }
 
   // ---------------------------------------------------------------- regras
 
@@ -736,229 +642,44 @@
 
   // ---------------------------------------------------------------- Block Monitor
 
-  // Descobre pelo cabeçalho se o arquivo é do SPX ou a top_10
+  // Descobre pelas colunas se o arquivo é do SPX ou a top_10. O nome não importa
   async function reconhecer(arquivo) {
     if (/\.xlsx?$/i.test(arquivo.name)) return { motivo: "é do Excel. Use CSV." };
     try {
-      const inicio = new Uint8Array(await arquivo.slice(0, 4096).arrayBuffer());
-      if (ehZip(inicio)) return { tipo: "spx" };
-      const titulos = decodificar(inicio).split(/\r?\n/, 1)[0].toLowerCase();
+      const { zip, titulos } = await lerTitulos(arquivo);
       if (titulos.includes("task id")) return { tipo: "spx" };
-      if (titulos.includes("driver id") && titulos.includes("dias trabalhados")) return { tipo: "top" };
+      const top = ["driver id", "dias trabalhados"].every((x) => titulos.some((t) => t.includes(x)));
+      if (top) return zip ? { motivo: "é a lista de ofensores em ZIP. Use o CSV." } : { tipo: "top" };
       return { motivo: "não é a exportação do SPX nem a lista de ofensores." };
     } catch (erro) {
-      return { motivo: "não foi possível ler." };
+      return erro instanceof Falha ? { motivo: erro.message, tecnico: erro.tecnico } : { motivo: "não foi possível ler." };
     }
   }
 
-  function abrirBlockMonitor(painel, { fundo, conteudo }) {
-    painel.innerHTML = `
-      <div id="fs-entrada">
-        <label id="fs-soltar" data-dica="Solte ou clique para escolher. SPX em CSV ou ZIP, um ou mais; ofensores em CSV. Tudo é lido só neste navegador.">
-          <input id="fs-arquivos" type="file" accept=".csv,.zip" multiple>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4"/></svg>
-          <strong id="fs-chamada"></strong>
-        </label>
-        <div id="fs-escolhidos"></div>
-      </div>
-      <div id="fs-area">
-        <div id="fs-resultado"></div>
-        <div id="fs-carga" hidden>
-          <strong>Carregando dados, aguarde um pouco!</strong>
-          <div id="fs-progresso">
-            <div id="fs-trilho" role="progressbar" aria-label="Carregando dados" aria-valuemin="0" aria-valuemax="100"><div></div></div>
-            <span id="fs-porcento"></span>
-          </div>
-          <span id="fs-qual"></span>
-          <button id="fs-cancelar" type="button">Cancelar</button>
-        </div>
-      </div>
-    `;
-    const area = painel.querySelector("#fs-area");
-    const carga = painel.querySelector("#fs-carga");
-    const trilho = painel.querySelector("#fs-trilho");
-    const entrada = painel.querySelector("#fs-entrada");
-    const campo = painel.querySelector("#fs-arquivos");
-    const chamada = painel.querySelector("#fs-chamada");
-    const escolhidos = painel.querySelector("#fs-escolhidos");
-    const resultado = painel.querySelector("#fs-resultado");
-    let itens = []; // { arquivo, tipo } ou { arquivo, motivo }
-    let vez = 0; // descarta uma análise que ficou velha
-    let naTela = null; // arquivos e dica do resultado que está na tela
-    let fila = Promise.resolve();
-
-    let etapa = "", feito = 0; // para o diagnóstico: o que estava sendo feito
-
-    // Só dados técnicos: nada de nome, ID, AT, Agency ou nome de arquivo. A
-    // mensagem de um erro inesperado fica de fora porque pode citar um dado
-    function diagnostico(erro) {
-      const navegador = (navigator.userAgent.match(/(Edg|Chrome|Firefox|Version)\/\d+/) || ["desconhecido"])[0].replace("/", " ");
-      const contar = (teste) => itens.filter(teste).length;
-      const mega = itens.reduce((soma, i) => soma + i.arquivo.size, 0) / 1048576;
-      const linhas = [
-        `FleetSystems ${FS.versao} · Block Monitor · ${navegador}`,
-        `Arquivos: ${itens.length} (SPX ${contar((i) => i.tipo === "spx")}, ofensores ${contar((i) => i.tipo === "top")}, recusados ${contar((i) => !i.tipo)}; ` +
-          `ZIP ${contar((i) => /\.zip$/i.test(i.arquivo.name))}) · ${decimal(mega)} MB`,
-        `Etapa: ${etapa}${etapa === "leitura do SPX" ? `, ${feito}%` : ""}`,
-      ];
-      if (erro instanceof Falha) linhas.push(`Erro previsto: ${erro.tecnico}`);
-      else {
-        linhas.push(`Erro inesperado: ${erro instanceof Error ? erro.constructor.name : "desconhecido"}`);
-        // Da pilha, só função, linha e coluna do nosso script
-        const pilha = String((erro && erro.stack) || "").split("\n")
-          .map((l) => l.match(/^\s*at (?:([\w$.<> ]+) \()?\S*?([\w-]+\.js)[^:\/]*:(\d+):(\d+)\)?$/)).filter(Boolean).slice(0, 5);
-        for (const [, funcao, arquivo, linha, coluna] of pilha) linhas.push(`  em ${funcao || "(sem nome)"}, ${arquivo} ${linha}:${coluna}`);
-      }
-      return linhas.join("\n");
-    }
-
-    function avisar(texto, erro) {
-      const faixa = criar("div", "fs-faixa fs-atencao");
-      faixa.setAttribute("role", "alert");
-      faixa.appendChild(criar("strong", "", texto));
-      const conteudoCopiado = diagnostico(erro);
-      const botao = criar("button", "fs-copiar", "Copiar diagnóstico");
-      botao.type = "button";
-      const ficou = criar("span");
-      ficou.setAttribute("role", "status");
-      const previa = criar("pre", "", conteudoCopiado);
-      previa.hidden = true;
-      botao.addEventListener("click", async () => {
-        previa.hidden = false; // mostra exatamente o que foi copiado
-        try {
-          await navigator.clipboard.writeText(conteudoCopiado);
-          ficou.textContent = "Copiado. Só dados técnicos:";
-        } catch (falhou) { // o navegador ou o portal não deixou
-          getSelection().selectAllChildren(previa);
-          ficou.textContent = "Aperte Ctrl+C para copiar:";
-        }
-      });
-      const linha = criar("div", "fs-diagnostico");
-      linha.append(botao, ficou);
-      faixa.append(linha, previa);
-      resultado.replaceChildren(faixa);
-    }
-
-    function falhou(erro, onde) {
-      if (onde) etapa = onde;
-      limparTela();
-      desenharEntrada(false);
-      avisar(erro instanceof Falha ? erro.message : "Erro inesperado.", erro);
-    }
-
-    function desenharEntrada(pronto, dica) {
-      entrada.classList.toggle("fs-compacta", pronto);
-      const temSpx = itens.some((i) => i.tipo === "spx"), temTop = itens.some((i) => i.tipo === "top");
-      chamada.textContent = pronto ? "Adicionar"
-        : temSpx && !temTop ? "Agora, os ofensores"
-        : temTop && !temSpx ? "Agora, o arquivo do SPX"
-        : "Solte aqui o SPX e os ofensores";
-      escolhidos.replaceChildren(...itens.map((item) => {
-        const ficha = criar("span", "fs-ficha" + (item.tipo ? "" : " fs-recusada"));
-        const tirar = criar("button", "", "×");
-        tirar.type = "button";
-        tirar.setAttribute("aria-label", "Remover " + item.arquivo.name);
-        tirar.addEventListener("click", () => { itens = itens.filter((i) => i !== item); atualizar(); });
-        ficha.append(criar("b", "", { spx: "SPX", top: "Ofensores" }[item.tipo] || "?"), criar("span", "", item.arquivo.name), tirar);
-        comDica(ficha, item.arquivo.name + (item.tipo === "spx" && dica ? ". " + dica : ""));
-        return ficha;
-      }));
-    }
-
-    // Com um resultado na tela, ele fica ofuscado e sem clique durante a carga
-    function carregar(ligado) {
-      carga.hidden = !ligado;
-      area.setAttribute("aria-busy", ligado);
-      resultado.inert = ligado;
-      area.classList.toggle("fs-ofuscada", ligado && !!naTela);
-    }
-    function progresso(fracao, numero, total) {
-      const valor = Math.min(99, Math.floor(fracao * 100)); // 100% só quando o resultado aparece
-      feito = valor;
-      trilho.firstElementChild.style.width = valor + "%";
-      trilho.setAttribute("aria-valuenow", valor);
-      painel.querySelector("#fs-porcento").textContent = valor + "%";
-      painel.querySelector("#fs-qual").textContent = total > 1 ? `Arquivo ${numero} de ${total}` : "";
-    }
-    // Volta ao que estava na tela antes desta carga
-    function cancelar() {
-      vez++;
-      itens = naTela ? naTela.itens : [];
-      carregar(false);
-      desenharEntrada(!!naTela, naTela && naTela.dica);
-      campo.focus();
-    }
-    painel.querySelector("#fs-cancelar").addEventListener("click", cancelar);
-
-    function limparTela() {
-      naTela = null;
-      resultado.replaceChildren(); // evita mostrar o resultado de outros arquivos
-      carregar(false);
-    }
-
-    async function atualizar() {
-      const minha = ++vez;
-      const velha = () => minha !== vez || !fundo.isConnected;
-      const recusado = itens.find((i) => !i.tipo);
-      const spx = itens.filter((i) => i.tipo === "spx").map((i) => i.arquivo);
-      const top10 = itens.find((i) => i.tipo === "top");
-      if (recusado || !spx.length || !top10) {
-        limparTela();
-        desenharEntrada(false);
-        etapa = "escolha dos arquivos";
-        if (recusado) avisar(`${recusado.arquivo.name}: ${recusado.motivo}`, new Falha(recusado.motivo));
-        return;
-      }
-
-      desenharEntrada(true);
-      progresso(0, 1, spx.length);
-      carregar(true);
-      conteudo.scrollTop = 0;
-      try {
-        etapa = "lista de ofensores";
-        const top = await lerTop10(top10.arquivo);
-        if (velha()) return;
-        etapa = "leitura do SPX";
-        const lido = await lerSpx(spx, (...p) => { if (!velha()) progresso(...p); }, velha);
-        if (velha()) return;
+  function abrirBlockMonitor(painel, janela) {
+    areaDeArquivos(painel, janela, {
+      nome: "Block Monitor",
+      dica: "Solte ou clique para escolher. SPX em CSV ou ZIP, um ou mais; ofensores em CSV. Tudo é lido só neste navegador.",
+      chamar: (faltam) => (faltam.length === 2 ? "Solte aqui o SPX e os ofensores"
+        : faltam[0] === "top" ? "Agora, os ofensores" : faltam[0] === "spx" ? "Agora, o arquivo do SPX" : "Solte aqui o SPX e os ofensores"),
+      esperados: [
+        { tipo: "spx", rotulo: "SPX", arquivo: "br_assignment_task", colunas: ["Task ID", "Driver ID", "Agency", "Status"], varios: true },
+        { tipo: "top", rotulo: "Ofensores", arquivo: "top_10", colunas: ["Driver ID", "Dias Trabalhados", "Total ATs", "ATs < 95% no D0"] },
+      ],
+      reconhecer,
+      async processar({ spx, top: [top10] }, { etapa, progresso, velha }) {
+        etapa("lista de ofensores");
+        const top = await lerTop10(top10);
+        etapa("leitura do SPX");
+        const lido = await lerArquivos(spx,
+          { criarLeitor: leitorDeAts, rotulo: "Arquivo do SPX", vazio: "não há ATs nos arquivos escolhidos." }, progresso, velha);
         const quando = (f) => new Date(f.lastModified).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
         const dica = lido.csvs > 1
           ? `${lido.repetidas} AT(s) repetida(s) entre os arquivos: vale a do mais recente. Ordem: ${lido.ordem.map((f) => `${f.name} (${quando(f)})`).join(", ")}.`
           : "";
-        etapa = "montagem da tela";
-        mostrarComFiltros(resultado, lido.ats, top, falhou);
-        naTela = { itens, dica };
-        carregar(false);
-        desenharEntrada(true, dica);
-      } catch (erro) {
-        if (!velha()) falhou(erro);
-      }
-    }
-
-    // Os do SPX se acumulam; uma top_10 nova substitui a anterior
-    async function receber(arquivos) {
-      for (const arquivo of arquivos) {
-        const item = { arquivo, ...(await reconhecer(arquivo)) };
-        const igual = (i) => i.arquivo.name === arquivo.name && i.arquivo.size === arquivo.size &&
-          i.arquivo.lastModified === arquivo.lastModified;
-        itens = [...itens.filter((i) => !igual(i) && !(item.tipo === "top" && i.tipo === "top")), item];
-      }
-      atualizar(); // sem esperar: soltar mais arquivos recomeça a carga
-    }
-    function adicionar(lista) {
-      const arquivos = [...lista];
-      if (arquivos.length) fila = fila.then(() => receber(arquivos));
-    }
-
-    campo.addEventListener("change", () => { adicionar(campo.files); campo.value = ""; });
-    // Dá para soltar em qualquer lugar da janela enquanto o mini app está aberto
-    fundo.addEventListener("dragover", () => entrada.classList.add("fs-sobre"));
-    fundo.addEventListener("dragleave", (e) => { if (!fundo.contains(e.relatedTarget)) entrada.classList.remove("fs-sobre"); });
-    fundo.addEventListener("drop", (e) => {
-      entrada.classList.remove("fs-sobre");
-      if (painel.offsetParent) adicionar(e.dataTransfer.files);
+        return { mostrar: (area, falhou) => mostrarComFiltros(area, lido.itens, top, falhou), dicas: { spx: dica } };
+      },
     });
-    desenharEntrada(false);
   }
 
   // Códigos do modo códigos: [código, seletor, títulos aceitos]. São fixos: elemento
@@ -1020,12 +741,15 @@
     ["bm-54", ".fs-cartao .fs-taxa"],
     ["bm-55", ".fs-cartao .fs-barra"],
     ["bm-56", ".fs-cartao-rodape"],
+    ["bm-57", "#fs-esperados"],
+    ["bm-58", "#fs-ignorados"],
   ];
 
   FS.miniApps.push({
     nome: "Block Monitor",
     descricao: "Ofensores e resultados da operação",
-    icone: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg>`,
+    cores: ["#ff8a4c", "#e0301e"],
+    icone: `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="fs-cheio" d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/><circle class="fs-fundo" cx="12" cy="9.4" r="2.6"/><path class="fs-fundo" d="M7.2 17.2c.5-2.8 2.4-4.2 4.8-4.2s4.3 1.4 4.8 4.2c-1.3 1.6-2.9 2.7-4.8 3.5-1.9-.8-3.5-1.9-4.8-3.5z"/></svg>`,
     abrir: abrirBlockMonitor,
     tutorial: [
       ["Baixe os arquivos", "No SPX, exporte as atribuições (ATs) dos dias que quer ver. Na planilha de ofensores, abra a aba top_10 e use Arquivo > Fazer download > CSV."],

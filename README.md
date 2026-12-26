@@ -7,6 +7,7 @@ Mini apps que leem os arquivos exportados do SPX e mostram o que importa na oper
 | Mini app | O que mostra |
 |---|---|
 | **Block Monitor** | Ofensores escalados, operação do dia e evolução dos resultados |
+| **Atrasos** | Ofensores de atraso escalados, ranking por minutos, reutilização e fantasmas na fila |
 
 **Autor:** Gilberto Oliveira (`LRN-04`)
 
