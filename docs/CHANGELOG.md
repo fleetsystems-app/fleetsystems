@@ -7,6 +7,8 @@
   * **Ranking:** 1ª viagem ou todas, equipe parada por falta de motorista e início real de cada turno.
   * **Reutilização:** quem carrega de manhã e volta à tarde.
   * **Fantasmas:** quem entra na fila e não carrega, ou não está pronto quando é chamado.
+  * **Período:** um filtro só para todas as abas, com todos os dias dos arquivos. Um aviso mostra os dias que faltam em cada um, e os ofensores escalados seguem o período.
+* **Block Monitor:** a lista de ofensores é lida direto da planilha do Google, com a data da última atualização. O CSV da `top_10` deixou de existir.
 * Arquivo errado não trava mais a importação: os certos seguem e ele aparece como ignorado.
 * Menu lateral pode ser recolhido, "Todas" virou "Apps" e os mini apps têm ícones novos.
 * Área de importar mostra o nome e as colunas de cada arquivo esperado, e marca o que já foi solto.

@@ -1,27 +1,135 @@
 // Mini app Block Monitor: ofensores escalados e resultados da operação.
-// Lê os arquivos (CSV ou ZIP) no próprio navegador. Nada é enviado nem guardado.
+// Lê os arquivos do SPX (CSV ou ZIP) no próprio navegador. Nada deles é enviado nem guardado.
+// A lista de ofensores vem da planilha do Google, só leitura, com o login de quem usa.
 (function () {
   const FS = window.FleetSystems;
   const {
-    lerArquivos, lerTitulos, areaDeArquivos, Falha, ehZip, decodificar, lerBytes,
+    lerArquivos, lerTitulos, areaDeArquivos, Falha,
     leitorCsv, informado, dataBr, paraData, somarAoDia, diaDaSemana, MESES,
     SEMANA, grupoDoDia, n, pct, pct1, decimal, plural,
     criar, graficoBarras, comDica, escolhaUnica,
   } = FS;
 
-  // ---------------------------------------------------------------- leitura
+  // ---------------------------------------------------------------- ofensores (Google)
 
-  async function lerTop10(arquivo) {
-    try {
-      const bytes = await lerBytes(arquivo);
-      if (ehZip(bytes)) throw new Falha("é um arquivo do Excel ou ZIP. Use o formato CSV.");
-      return lerTop(decodificar(bytes));
-    } catch (e) {
-      if (e instanceof Falha) e.message = "Arquivo de ofensores: " + e.message;
-      throw e;
-    }
+  // Estes códigos são públicos. Quem protege a planilha é o compartilhamento dela
+  const CLIENTE = "168419481459-vu607ouu50b6kchp9kis9f5movi68d5g.apps.googleusercontent.com";
+  const PLANILHA = "1cdoU-mRRs0nY3EZi_c2N5aLS5-EZAeMP7wEB57NgpbU";
+  const SO_LEITURA = "https://www.googleapis.com/auth/spreadsheets.readonly";
+
+  let programa = null; // login do Google, carregado só no primeiro clique
+  let acesso = null;   // { token, venceEm }, só na memória
+
+  function carregarPrograma() {
+    programa = programa || new Promise((ok, erro) => {
+      const script = criar("script");
+      script.src = "https://accounts.google.com/gsi/client";
+      script.onload = ok;
+      script.onerror = () => { programa = null; script.remove(); erro(new Falha("o login do Google não abriu. Confira a internet e tente de novo.")); };
+      document.head.appendChild(script);
+    });
+    return programa;
   }
 
+  async function pedirAcesso() {
+    if (acesso && acesso.venceEm > Date.now()) return;
+    await carregarPrograma();
+    const resposta = await new Promise((ok, erro) => {
+      window.google.accounts.oauth2.initTokenClient({
+        client_id: CLIENTE, scope: SO_LEITURA, include_granted_scopes: false, callback: ok,
+        error_callback: ({ type }) => erro(new Falha(type === "popup_failed_to_open"
+          ? "o navegador bloqueou a janela do Google. Libere os pop-ups e tente de novo."
+          : "o login não foi concluído. Tente de novo.")),
+      }).requestAccessToken({ prompt: "" });
+    });
+    if (resposta.error) throw new Falha("o Google não liberou o acesso. Tente de novo com a conta da empresa.");
+    if (!String(resposta.scope).split(" ").includes(SO_LEITURA)) throw new Falha("falta a permissão para ver planilhas. Tente de novo e marque essa opção.");
+    acesso = { token: resposta.access_token, venceEm: Date.now() + (resposta.expires_in - 60) * 1000 };
+  }
+
+  async function lerPlanilha(aba, colunas, sentido = "ROWS") {
+    const endereco = `https://sheets.googleapis.com/v4/spreadsheets/${PLANILHA}/values/${encodeURIComponent(`'${aba}'!${colunas}`)}` +
+      `?valueRenderOption=UNFORMATTED_VALUE&majorDimension=${sentido}&fields=values`;
+    let resposta, corpo;
+    try {
+      resposta = await fetch(endereco, {
+        headers: { Authorization: "Bearer " + acesso.token }, credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(60000),
+      });
+      corpo = await resposta.json();
+    } catch (erro) {
+      throw new Falha("o Google não respondeu. Confira a internet e tente de novo.");
+    }
+    if (resposta.ok) return corpo.values || [];
+    if (resposta.status === 401) { acesso = null; throw new Falha("o acesso ao Google venceu. Tente de novo."); }
+    if (resposta.status === 403) {
+      throw new Falha(JSON.stringify(corpo).includes("SERVICE_DISABLED") ? "a Google Sheets API está desativada no projeto do Google."
+        : "sua conta não tem acesso à planilha de ofensores.");
+    }
+    if (resposta.status === 404) throw new Falha("a planilha de ofensores não foi encontrada.");
+    if (resposta.status === 400) throw new Falha(`a aba ${aba} não foi encontrada na planilha.`);
+    throw new Falha("o Google está com problema agora. Tente de novo em instantes.");
+  }
+
+  // Último dia com dados na ETL_1, de onde a top_10 é calculada: AAAAMMDD ou null.
+  // O Google manda a data como número de dias desde 30/12/1899
+  function ultimoDia(valores) {
+    let maior = "";
+    const amanha = new Date(Date.now() + 86400000).toISOString().slice(0, 10).replace(/-/g, "");
+    for (const v of valores) {
+      let dia = "";
+      if (typeof v === "number") { if (v > 40000 && v < 80000) dia = somarAoDia("18991230", Math.floor(v)); }
+      else {
+        const br = String(v).match(/^(\d\d)\/(\d\d)\/(\d{4})/), iso = String(v).match(/^(\d{4})-(\d\d)-(\d\d)/);
+        dia = br ? br[3] + br[2] + br[1] : iso ? iso[1] + iso[2] + iso[3] : "";
+      }
+      if (dia > maior && dia <= amanha) maior = dia;
+    }
+    return maior || null;
+  }
+
+  // Linha "Ofensores", acima da área de importar. aoMudar(top) avisa que há lista nova
+  function linhaDeOfensores(aoMudar) {
+    const linha = criar("div", "fs-controles"), texto = criar("span", "fs-discreto"), botao = criar("button", "fs-copiar");
+    linha.id = "fs-lista-ofensores";
+    texto.setAttribute("role", "status");
+    botao.type = "button";
+    linha.append(criar("strong", "", "Ofensores"), texto, botao);
+    let lida = null; // { quantos, hora, dia }. dia: undefined enquanto busca, null se não achou
+    let vez = 0;
+
+    function escrever(aviso, acao, ocupado = false) {
+      const dia = lida && (lida.dia === undefined ? "buscando…" : lida.dia ? dataBr(lida.dia) : "não encontrada");
+      const atual = lida ? `✓ ${plural(lida.quantos, "ofensor", "ofensores")} · Última atualização: ${dia} · Lido às ${lida.hora}` : "";
+      texto.textContent = [aviso, atual].filter(Boolean).join(" · ");
+      comDica(texto, lida ? "Última atualização é o último dia com dados na planilha (aba ETL_1)." : "A lista vem da aba top_10 da planilha, só leitura.");
+      botao.textContent = acao;
+      botao.disabled = ocupado;
+      linha.setAttribute("aria-busy", ocupado);
+    }
+    // Se uma atualização falha, a lista já lida continua valendo
+    async function conectar() {
+      const minha = ++vez;
+      try {
+        // O botão continua ativo: se a janela do Google se perder, dá para abrir outra
+        if (!acesso || acesso.venceEm <= Date.now()) escrever("Aguardando o login do Google…", "Abrir de novo");
+        await pedirAcesso();
+        if (minha !== vez) return;
+        escrever("Lendo a lista…", "Aguarde", true);
+        const top = lerTop(await lerPlanilha("top_10", "A:H"));
+        lida = { quantos: top.size, hora: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) };
+        escrever("", "Aguarde", true);
+        aoMudar(top);
+        try { lida.dia = ultimoDia((await lerPlanilha("ETL_1", "A2:A", "COLUMNS"))[0] || []); } catch (erro) { lida.dia = null; }
+        escrever("", "Atualizar");
+      } catch (erro) {
+        if (minha !== vez) return;
+        escrever("Não foi possível ler: " + (erro instanceof Falha ? erro.message : "erro inesperado."), "Tentar de novo");
+      }
+    }
+    botao.addEventListener("click", conectar);
+    escrever("Não conectado", "Conectar ao Google");
+    return linha;
+  }
 
   // ---------------------------------------------------------------- regras
 
@@ -56,20 +164,25 @@
     return null;
   }
 
-  function lerTop(texto) {
-    const linhas = [];
-    const leitor = leitorCsv({
+  // Linhas da aba top_10, com os títulos na primeira
+  function lerTop([titulos = [], ...valores]) {
+    const nomes = titulos.map((t) => String(t).trim().replace(/\s+/g, " ").replace(/:$/, "").toLowerCase());
+    const colunas = Object.entries({
       driver: ["driver id"],
       dias: ["dias trabalhados"],
       total: ["total ats"],
       abaixo: ["ats < 95% no d0", "ats ruins"],
-    }, (linha) => linhas.push(linha));
-    leitor.receber(texto);
-    leitor.terminar();
+    }).map(([apelido, aceitos]) => {
+      const achados = nomes.flatMap((t, i) => (aceitos.includes(t) ? [i] : []));
+      if (achados.length !== 1) throw new Falha(`a coluna "${aceitos[0]}" está ausente ou repetida na aba top_10.`);
+      return [apelido, achados[0]];
+    });
+    const texto = (v) => String(v === undefined ? "" : v).trim();
+    const linhas = valores.filter((l) => l.some((v) => texto(v))).map((l) => Object.fromEntries(colunas.map(([apelido, i]) => [apelido, texto(l[i])])));
     const top = new Map();
     for (const linha of linhas) {
       const { id } = lerDriver(linha.driver);
-      if (!id) throw new Falha("há um Driver ID vazio, inválido ou abreviado. Baixe o CSV direto do Google Sheets.");
+      if (!id) throw new Falha("há um Driver ID vazio ou inválido na aba top_10.");
       const [dias, total, abaixo] = [linha.dias, linha.total, linha.abaixo].map(
         (v) => (/^\d+$/.test(v) ? Number(v) : NaN));
       if (!(dias > 0 && dias <= total && abaixo >= 0 && abaixo <= total)) {
@@ -145,7 +258,9 @@
     return ats.filter((a) => (!hub || informado(a.hub) === hub) && (!agency || informado(a.agency) === agency));
   }
 
-  function analisar(ats, top) {
+  // Sem a lista ("lista" nula), os números do SPX valem e os ofensores ficam não verificados
+  function analisar(ats, lista) {
+    const top = lista || new Map();
     const ofensores = [], naoConfirmadas = [], motoristas = new Map();
     let comparadas = 0;
 
@@ -173,7 +288,7 @@
         }
         motoristas.set(driver.id, m);
       }
-      if (!at.comparada) continue;
+      if (!at.comparada || !lista) continue;
       comparadas++;
       if (driver.id) {
         if (at.comOfensor) ofensores.push({ ...at, id: driver.id, historico: top.get(driver.id) });
@@ -189,6 +304,7 @@
       }
     }
     return {
+      verificada: !!lista,
       ats, comparadas, ofensores, naoConfirmadas,
       motoristas: motoristas.size,
       idsMotoristas: [...motoristas.keys()],
@@ -228,6 +344,7 @@
         ofensores.set(o.id, p);
       }
     }
+    soma.verificada = analises.every(({ r }) => r.verificada);
     soma.quantasAts = soma.ats.length;
     soma.motoristas = motoristas.size;
     soma.ofensores = [...ofensores.values()].sort((a, b) => b.ats - a.ats || b.dias.size - a.dias.size);
@@ -261,6 +378,7 @@
   const tabela = (titulos, linhas) => FS.tabela(titulos, linhas, significado);
   const fazerSecoes = (area, abertas) => FS.fazerSecoes(area, abertas, significado);
   const graficoColunas = (titulo, dados, opcoes) => FS.graficoColunas(titulo, dados, { ...opcoes, significado });
+  const SEM_LISTA = "Ofensores não verificados", CONECTE = "conecte ao Google para conferir";
   const contarPessoas = (r) => new Set(r.ofensores.map((o) => o.id)).size;
 
   function cartaoOfensor(o, comHub) {
@@ -303,6 +421,8 @@
     const detalhes = [...recorte];
     if (!r.ats.length) {
       classe = "fs-atencao"; aviso = "Nenhuma AT com esses filtros";
+    } else if (!r.verificada) {
+      classe = "fs-atencao"; aviso = SEM_LISTA; detalhes.push(CONECTE);
     } else if (pessoas) {
       classe = "fs-perigo"; aviso = plural(pessoas, "ofensor", "ofensores");
       if (r.ofensores.length !== pessoas) detalhes.push(`em ${r.ofensores.length} ATs`);
@@ -324,10 +444,11 @@
       area.appendChild(cartoes);
     }
 
+    const comOfensor = (g) => (r.verificada ? n(g.comOfensor) : "–");
     const resumo = criar("div", "fs-resumo");
     const fora = (q, porque) => (q ? `${plural(q, "AT", "ATs")} ${porque}` : "");
     resumo.append(
-      numero("ATs", n(r.ats.length), `${n(r.comparadas)} verificadas (Assigned e Complete).`),
+      numero("ATs", n(r.ats.length), r.verificada ? `${n(r.comparadas)} verificadas (Assigned e Complete).` : ""),
       numero("Sem motorista", n(r.semMotorista)),
       numero("Em aberto", n(r.abertas)),
       numero("Socorros", n(r.socorros)),
@@ -343,12 +464,12 @@
         r.naoConfirmadas.map((a) => [a.at, a.nome || "-", a.agency || "-", a.status, a.motivo])), true);
     }
     secao("Agencies", r.agencies.length, tabela(["Agency", "ATs", "Ofensores", "Reutilização", "Socorros", "Sem motorista", "Em aberto", "Pedidos/TOs", "Pedidos por AT"],
-      r.agencies.map((a) => [a.nome, n(a.ats), n(a.comOfensor), n(a.reutilizacoes), n(a.socorros), n(a.semMotorista), n(a.abertas), n(a.pedidos),
+      r.agencies.map((a) => [a.nome, n(a.ats), comOfensor(a), n(a.reutilizacoes), n(a.socorros), n(a.semMotorista), n(a.abertas), n(a.pedidos),
         decimal(a.comPedidos ? a.pedidos / a.comPedidos : null)])));
     for (const [titulo, grupos] of [["Regiões", r.regioes], ["Veículos", r.veiculos], ["Status", r.status]]) {
       if (grupos.length === 1 && grupos[0].nome === "Não informado") continue; // coluna ausente ou vazia
       secao(titulo, grupos.length, tabela([titulo === "Status" ? "Status" : titulo === "Regiões" ? "Região" : "Veículo", "ATs", "% das ATs", "Ofensores", "Reutilização", "Socorros", "Pedidos/TOs"],
-        grupos.map((g) => [g.nome, n(g.ats), pct1(g.ats, r.ats.length), n(g.comOfensor), n(g.reutilizacoes), n(g.socorros), n(g.pedidos)])));
+        grupos.map((g) => [g.nome, n(g.ats), pct1(g.ats, r.ats.length), comOfensor(g), n(g.reutilizacoes), n(g.socorros), n(g.pedidos)])));
     }
     if (r.repetidos.length) {
       secao("Motoristas com mais de uma AT", r.repetidos.length, tabela(["Driver ID", "Motorista", "Agency", "ATs"],
@@ -368,6 +489,15 @@
       return;
     }
 
+    const comOfensor = (g) => (total.verificada ? n(g.comOfensor) : "–");
+    const parteComOfensor = (g) => (total.verificada ? pct1(g.comOfensor, g.comparadas) : "–");
+    if (!total.verificada) {
+      const faixa = criar("div", "fs-faixa fs-atencao");
+      faixa.setAttribute("role", "status");
+      faixa.append(criar("strong", "", SEM_LISTA), criar("span", "", CONECTE));
+      area.appendChild(faixa);
+    }
+
     // Variação contra o período anterior. Só o ofensor tem lado bom e ruim
     function variacao(campo) {
       if (!anterior || !anterior[campo]) return null;
@@ -375,7 +505,7 @@
       return criar("em", "", `${v > 0 ? "▲" : v < 0 ? "▼" : "="} ${Math.abs(v).toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 1 })}`);
     }
     function variacaoOfensor() {
-      if (!anterior || !anterior.comparadas || !total.comparadas) return null;
+      if (!total.verificada || !anterior || !anterior.comparadas || !total.comparadas) return null;
       const v = (total.comOfensor / total.comparadas - anterior.comOfensor / anterior.comparadas) * 100;
       const texto = Math.abs(v).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
       const igual = texto === "0";
@@ -383,8 +513,8 @@
     }
     const resumo = criar("div", "fs-resumo");
     resumo.append(
-      numero("ATs com ofensor", pct1(total.comOfensor, total.comparadas),
-        `${n(total.comOfensor)} de ${n(total.comparadas)} ATs verificadas.`, variacaoOfensor()),
+      numero("ATs com ofensor", parteComOfensor(total),
+        total.verificada ? `${n(total.comOfensor)} de ${n(total.comparadas)} ATs verificadas.` : "", variacaoOfensor()),
       numero("ATs", n(total.ats.length), "", variacao("quantasAts")),
       numero("Pedidos/TOs", n(total.pedidos), "", variacao("pedidos")),
       numero("Motoristas", n(total.motoristas), "", variacao("motoristas")),
@@ -413,8 +543,8 @@
     }));
     const graficos = criar("div", "fs-graficos");
     graficos.append(
-      graficoColunas("% de ATs com ofensor", serie((s) => (s.comparadas ? s.comOfensor / s.comparadas : null),
-        (s) => `${pct1(s.comOfensor, s.comparadas)} (${n(s.comOfensor)} de ${n(s.comparadas)})`), { formato: porcento, classe: "fs-vermelho" }),
+      ...(!total.verificada ? [] : [graficoColunas("% de ATs com ofensor", serie((s) => (s.comparadas ? s.comOfensor / s.comparadas : null),
+        (s) => `${pct1(s.comOfensor, s.comparadas)} (${n(s.comOfensor)} de ${n(s.comparadas)})`), { formato: porcento, classe: "fs-vermelho" })]),
       graficoColunas("ATs", serie((s) => s.ats.length, (s) => plural(s.ats.length, "AT", "ATs")), { formato: compacto }),
       graficoColunas("Pedidos/TOs", serie((s) => s.pedidos, (s) => plural(s.pedidos, "pedido", "pedidos")), { formato: compacto }),
       graficoColunas("Motoristas ativos", serie((s) => s.motoristas, (s) => plural(s.motoristas, "motorista", "motoristas")), { formato: compacto }),
@@ -431,7 +561,7 @@
     const agencies = contar(total.ats, "agency");
     graficos.appendChild(graficoBarras("Participação por Agency", agencies.map((a) => ({
       nome: a.nome, valor: a.ats, texto: pct1(a.ats, total.ats.length),
-      dica: [a.nome, plural(a.ats, "AT", "ATs"), `${pct1(a.comOfensor, a.comparadas)} com ofensor`],
+      dica: [a.nome, plural(a.ats, "AT", "ATs"), ...(total.verificada ? [`${parteComOfensor(a)} com ofensor`] : [])],
     }))));
     area.appendChild(graficos);
 
@@ -441,15 +571,16 @@
           pct(o.historico.abaixo, o.historico.total)])), true);
     }
     secao("Agencies", agencies.length, tabela(["Agency", "ATs", "% das ATs", "Pedidos/TOs", "Com ofensor", "% com ofensor", "Reutilização", "Socorros", "Sem motorista", "Em aberto"],
-      agencies.map((a) => [a.nome, n(a.ats), pct1(a.ats, total.ats.length), n(a.pedidos), n(a.comOfensor), pct1(a.comOfensor, a.comparadas),
+      agencies.map((a) => [a.nome, n(a.ats), pct1(a.ats, total.ats.length), n(a.pedidos), comOfensor(a), parteComOfensor(a),
         n(a.reutilizacoes), n(a.socorros), n(a.semMotorista), n(a.abertas)])));
     secao({ dia: "Por dia", semana: "Por semana", mes: "Por mês" }[tipo], lista.length,
       tabela(["Período", "ATs", "Pedidos/TOs", "Motoristas", "Reutilização", "Socorros", "Com ofensor", "% com ofensor"],
         lista.map(({ nome, parcial, soma: s }) => [nome + (parcial ? " (incompleto)" : ""), n(s.ats.length), n(s.pedidos), n(s.motoristas),
-          n(s.reutilizacoes), n(s.socorros), n(s.comOfensor), pct1(s.comOfensor, s.comparadas)])));
+          n(s.reutilizacoes), n(s.socorros), comOfensor(s), parteComOfensor(s)])));
   }
 
-  // Monta abas e filtros com o que existe nos arquivos e refaz a análise a cada troca
+  // Monta abas e filtros com o que existe nos arquivos e refaz a análise a cada troca.
+  // Devolve a função que troca a lista de ofensores sem perder os filtros
   function mostrarComFiltros(area, ats, top, aoFalhar) {
     const porDia = new Map();
     for (const at of ats) {
@@ -533,7 +664,7 @@
         if (pessoas) botao.appendChild(criar("span", "fs-marca", n(pessoas)));
         else if (duvidas) botao.appendChild(criar("span", "fs-marca fs-duvida", "?"));
         botao.setAttribute("aria-pressed", d === dia);
-        botao.dataset.dica = `${plural(r.ats.length, "AT", "ATs")}, ${plural(pessoas, "ofensor", "ofensores")}` +
+        botao.dataset.dica = `${plural(r.ats.length, "AT", "ATs")}, ${r.verificada ? plural(pessoas, "ofensor", "ofensores") : SEM_LISTA.toLowerCase()}` +
           (duvidas ? `, ${plural(duvidas, "não confirmada", "não confirmadas")}` : "");
         botao.setAttribute("aria-label", `${dataBr(d)}: ${botao.dataset.dica}`);
         botao.addEventListener("click", () => {
@@ -638,38 +769,34 @@
     abas.marcar(aba);
     resultados.hidden = true;
     desenharDia(); // um erro aqui é tratado por quem está carregando
+    return (nova) => { if (area.contains(barra)) { top = nova; analisarTudo(); } };
   }
 
   // ---------------------------------------------------------------- Block Monitor
 
-  // Descobre pelas colunas se o arquivo é do SPX ou a top_10. O nome não importa
+  // Descobre pelas colunas se o arquivo é do SPX. O nome não importa
   async function reconhecer(arquivo) {
     if (/\.xlsx?$/i.test(arquivo.name)) return { motivo: "é do Excel. Use CSV." };
     try {
-      const { zip, titulos } = await lerTitulos(arquivo);
+      const { titulos } = await lerTitulos(arquivo);
       if (titulos.includes("task id")) return { tipo: "spx" };
-      const top = ["driver id", "dias trabalhados"].every((x) => titulos.some((t) => t.includes(x)));
-      if (top) return zip ? { motivo: "é a lista de ofensores em ZIP. Use o CSV." } : { tipo: "top" };
-      return { motivo: "não é a exportação do SPX nem a lista de ofensores." };
+      return { motivo: "não é a exportação de ATs do SPX." };
     } catch (erro) {
       return erro instanceof Falha ? { motivo: erro.message, tecnico: erro.tecnico } : { motivo: "não foi possível ler." };
     }
   }
 
   function abrirBlockMonitor(painel, janela) {
+    let top = null, trocarLista = () => {};
     areaDeArquivos(painel, janela, {
       nome: "Block Monitor",
-      dica: "Solte ou clique para escolher. SPX em CSV ou ZIP, um ou mais; ofensores em CSV. Tudo é lido só neste navegador.",
-      chamar: (faltam) => (faltam.length === 2 ? "Solte aqui o SPX e os ofensores"
-        : faltam[0] === "top" ? "Agora, os ofensores" : faltam[0] === "spx" ? "Agora, o arquivo do SPX" : "Solte aqui o SPX e os ofensores"),
+      dica: "Solte ou clique para escolher. SPX em CSV ou ZIP, um ou mais. Tudo é lido só neste navegador.",
+      chamar: () => "Solte aqui o arquivo do SPX",
       esperados: [
         { tipo: "spx", rotulo: "SPX", arquivo: "br_assignment_task", colunas: ["Task ID", "Driver ID", "Agency", "Status"], varios: true },
-        { tipo: "top", rotulo: "Ofensores", arquivo: "top_10", colunas: ["Driver ID", "Dias Trabalhados", "Total ATs", "ATs < 95% no D0"] },
       ],
       reconhecer,
-      async processar({ spx, top: [top10] }, { etapa, progresso, velha }) {
-        etapa("lista de ofensores");
-        const top = await lerTop10(top10);
+      async processar({ spx }, { etapa, progresso, velha }) {
         etapa("leitura do SPX");
         const lido = await lerArquivos(spx,
           { criarLeitor: leitorDeAts, rotulo: "Arquivo do SPX", vazio: "não há ATs nos arquivos escolhidos." }, progresso, velha);
@@ -677,9 +804,10 @@
         const dica = lido.csvs > 1
           ? `${lido.repetidas} AT(s) repetida(s) entre os arquivos: vale a do mais recente. Ordem: ${lido.ordem.map((f) => `${f.name} (${quando(f)})`).join(", ")}.`
           : "";
-        return { mostrar: (area, falhou) => mostrarComFiltros(area, lido.itens, top, falhou), dicas: { spx: dica } };
+        return { mostrar: (area, falhou) => { trocarLista = mostrarComFiltros(area, lido.itens, top, falhou); }, dicas: { spx: dica } };
       },
     });
+    painel.prepend(linhaDeOfensores((nova) => { top = nova; trocarLista(nova); }));
   }
 
   // Códigos do modo códigos: [código, seletor, títulos aceitos]. São fixos: elemento
@@ -736,13 +864,15 @@
     ["bm-49", "#fs-aba-resultados .fs-secao", "Por dia", "Por semana", "Por mês"],
     ["bm-50", ".fs-busca"],
     ["bm-51", "#fs-resultado > .fs-faixa"],
-    ["bm-52", ".fs-copiar"],
+    ["bm-52", ".fs-diagnostico .fs-copiar"],
     ["bm-53", "#fs-aba-resultados .fs-faixa"],
     ["bm-54", ".fs-cartao .fs-taxa"],
     ["bm-55", ".fs-cartao .fs-barra"],
     ["bm-56", ".fs-cartao-rodape"],
     ["bm-57", "#fs-esperados"],
     ["bm-58", "#fs-ignorados"],
+    ["bm-59", "#fs-lista-ofensores"],
+    ["bm-60", "#fs-lista-ofensores .fs-copiar"],
   ];
 
   FS.miniApps.push({
@@ -752,8 +882,8 @@
     icone: `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="fs-cheio" d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/><circle class="fs-fundo" cx="12" cy="9.4" r="2.6"/><path class="fs-fundo" d="M7.2 17.2c.5-2.8 2.4-4.2 4.8-4.2s4.3 1.4 4.8 4.2c-1.3 1.6-2.9 2.7-4.8 3.5-1.9-.8-3.5-1.9-4.8-3.5z"/></svg>`,
     abrir: abrirBlockMonitor,
     tutorial: [
-      ["Baixe os arquivos", "No SPX, exporte as atribuições (ATs) dos dias que quer ver. Na planilha de ofensores, abra a aba top_10 e use Arquivo > Fazer download > CSV."],
-      ["Solte os arquivos", "Arraste tudo junto para a janela. Pode ser CSV ou ZIP, um ou vários. Se a mesma AT estiver em dois arquivos, vale o mais recente."],
+      ["Conecte ao Google", "Clique em Conectar ao Google e escolha a conta da empresa. A lista de ofensores é lida sozinha, e a data mostra até quando ela tem dados."],
+      ["Solte o arquivo do SPX", "Exporte as atribuições (ATs) dos dias que quer ver e arraste para a janela. Pode ser CSV ou ZIP, um ou vários. Se a mesma AT estiver em dois arquivos, vale o mais recente."],
       ["Veja o dia em Operação", "Escolha a data. O número vermelho mostra quantos ofensores há no dia. Abaixo ficam os cartões de cada ofensor e as tabelas, que abrem com um clique."],
       ["Veja a evolução em Resultados", "Escolha o período e agrupe por dia, semana ou mês. Coluna mais clara é semana ou mês incompleto. Dá para carregar cerca de 3 meses de uma vez."],
       ["Filtre", "Hub e Agency valem para as duas abas. Tabelas com mais de 10 linhas têm busca."],

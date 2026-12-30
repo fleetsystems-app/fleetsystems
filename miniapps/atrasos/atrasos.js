@@ -191,7 +191,8 @@
     }));
   }
 
-  // Atrasos só dos dias presentes nos três arquivos
+  // Atrasos só dos dias completos, que estão nos três arquivos. "cobertura" diz os
+  // dias de cada arquivo, para a tela mostrar o que falta
   function analisar(ats, convocacoes, linhasDaFila) {
     const porAt = new Map(ats.map((a) => [a.at, a]));
     const diasDasAts = new Set(ats.map((a) => a.at.slice(2, 10)));
@@ -209,7 +210,6 @@
       if (!dias.has(c.dia)) dias.set(c.dia, { manha: [], tarde: [] });
       dias.get(c.dia)[c.turno].push(c);
     }
-    if (!dias.size) throw new Falha("Os três arquivos não têm nenhum dia em comum. Exporte o mesmo período nos três.");
     const turnos = [...dias.keys()].sort().flatMap((dia) => {
       const { manha, tarde } = dias.get(dia);
       return [["manha", manha, tarde], ["tarde", tarde, manha]].filter(([, rotas]) => rotas.length)
@@ -222,7 +222,8 @@
       idDoNome.set(igual, { nome, id: anterior && anterior.id !== id ? "-" : id });
     }
     const diasDaFila = [...visitas.keys()].sort();
-    return { turnos, diasDaFila, sinais: acharSinais(visitas, idDoNome), escala: montarEscala(rotas, diasDaFila[diasDaFila.length - 1]) };
+    const cobertura = { ats: diasDasAts, convocacao: new Set(rotas.map((r) => r.dia)), fila: new Set(diasDaFila) };
+    return { turnos, cobertura, sinais: acharSinais(visitas, idDoNome), escala: montarEscala(rotas, diasDaFila[diasDaFila.length - 1]) };
   }
 
   // Visões do ranking: 1ª viagem do dia, reutilização (volta para carregar à tarde) ou todas
@@ -283,13 +284,17 @@
   }
   const tabela = (titulos, linhas) => FS.tabela(titulos, linhas, significado);
   const vazio = (texto) => criar("p", "fs-vazia", texto);
+  const semDiaCompleto = () => faixa("fs-atencao", "Nenhum dia completo nesse período",
+    "O atraso precisa das ATs, da convocação e da fila do mesmo dia. Escolha outro período ou adicione o arquivo que falta.");
 
   // ---- aba Escalados: os maiores ofensores que estão convocados
-  function mostrarEscalados(area, { turnos, escala, sinais }) {
+  // "escolha" guarda o dia aberto, para a troca de período não mexer nele
+  function mostrarEscalados(area, { turnos, escala, sinais, cobertura }, escolha) {
+    if (!turnos.length) { area.replaceChildren(semDiaCompleto()); return; }
     const ofensores = montarRanking(turnos, "primeira").slice(0, QUANTOS_OFENSORES);
     const posicao = new Map(ofensores.map((m, i) => [m.id, i + 1]));
     const doHistorico = [...new Set(turnos.map((t) => t.dia))];
-    const historico = `Histórico de ${curta(doHistorico[0])} a ${curta(doHistorico[doHistorico.length - 1])}`;
+    const historico = `Histórico de ${curta(doHistorico[0])}` + (doHistorico.length > 1 ? ` a ${curta(doHistorico[doHistorico.length - 1])}` : "");
     const dias = [...escala.keys()];
     if (!dias.length) {
       area.replaceChildren(faixa("fs-atencao", "Nenhum dia para mostrar", "A convocação não tem o último dia da fila nem os seguintes."));
@@ -334,7 +339,7 @@
     botoes.setAttribute("role", "group");
     botoes.setAttribute("aria-label", "Data");
     area.replaceChildren(botoes, painel);
-    let dia = dias[dias.length - 1];
+    let dia = dias.includes(escolha.dia) ? escolha.dia : dias[dias.length - 1];
     function desenhar() {
       botoes.replaceChildren(...dias.map((d) => {
         const quantos = doDia(d).length;
@@ -345,12 +350,13 @@
         botao.setAttribute("aria-pressed", d === dia);
         botao.setAttribute("aria-label", `${dataBr(d)}: ${texto}`);
         comDica(botao, texto + ".");
-        botao.addEventListener("click", () => { dia = d; desenhar(); botoes.querySelector(".fs-ativo").focus(); });
+        botao.addEventListener("click", () => { dia = escolha.dia = d; desenhar(); botoes.querySelector(".fs-ativo").focus(); });
         return botao;
       }));
       const lista = doDia(dia);
-      const aviso = lista.length ? faixa("fs-perigo", plural(lista.length, "ofensor escalado", "ofensores escalados"), `${dataBr(dia)} · ${historico}`)
-        : faixa("fs-ok", "Nenhum ofensor escalado", `${dataBr(dia)} · ${historico}`);
+      const detalhe = `${dataBr(dia)} · ${historico}` + (cobertura.ats.has(dia) ? "" : " · Faltam as ATs desse dia para mostrar a Rua e o horário");
+      const aviso = lista.length ? faixa("fs-perigo", plural(lista.length, "ofensor escalado", "ofensores escalados"), detalhe)
+        : faixa("fs-ok", "Nenhum ofensor escalado", detalhe);
       const cartoes = criar("div", "fs-ofensores");
       cartoes.append(...lista.map(cartao));
       painel.replaceChildren(aviso, cartoes);
@@ -361,6 +367,7 @@
   // ---- aba Ranking
   function mostrarRanking(area, turnos, abertas, visao) {
     const secao = FS.fazerSecoes(area, abertas, significado);
+    if (!turnos.length) { area.appendChild(semDiaCompleto()); return; }
     const ranking = montarRanking(turnos, visao);
     const chegadas = turnos.flatMap((t) => t.chegadas).filter(VISOES[visao]), duvidas = turnos.flatMap((t) => t.naoConfirmadas);
     const atrasadas = chegadas.filter((c) => c.atraso).length;
@@ -391,6 +398,7 @@
   // ---- aba Reutilização: quem carrega de manhã e volta à tarde
   function mostrarReutilizacao(area, turnos, abertas) {
     const secao = FS.fazerSecoes(area, abertas, significado);
+    if (!turnos.length) { area.appendChild(semDiaCompleto()); return; }
     const todas = turnos.flatMap((t) => t.chegadas), viagens = todas.filter(VISOES.reutilizacao);
     if (!viagens.length) {
       area.appendChild(faixa("fs-ok", "Nenhuma reutilização", "Ninguém carregou de manhã e à tarde nesse período."));
@@ -420,8 +428,12 @@
   }
 
   // ---- aba Fantasmas: sinais de quem entrou na fila e não estava pronto
-  function mostrarFantasmas(area, sinais, abertas) {
+  function mostrarFantasmas(area, sinais, abertas, temFila) {
     const secao = FS.fazerSecoes(area, abertas, significado);
+    if (!temFila) {
+      area.appendChild(faixa("fs-atencao", "Nenhum dia de fila nesse período", "Escolha outro período ou adicione o arquivo da fila."));
+      return;
+    }
     const fantasmas = sinais.filter((s) => s.fantasma), ausentes = sinais.filter((s) => !s.fantasma);
     const resumo = criar("div", "fs-resumo");
     resumo.append(
@@ -446,15 +458,14 @@
       sinais.map((s) => [curta(s.dia), s.nome, s.fantasma ? "Fantasma" : "Chamado e ausente", hora(s.chegada), hora(s.chamado), hora(s.retirada), hora(s.removido), hora(s.mesa)])));
   }
 
-  // Atalhos e datas de um conjunto de dias. "escolhido" devolve o período atual
-  function fazerPeriodo(dias, texto, dica, aoMudar) {
-    const primeiro = dias[0], ultimo = dias[dias.length - 1];
+  // Atalhos e datas entre o primeiro e o último dia. "limites" devolve o período atual
+  function fazerPeriodo(primeiro, ultimo, aoMudar) {
     const comTraco = (d) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`;
     let de = primeiro, ate = ultimo;
     const inicioDoAtalho = { tudo: primeiro, 7: somarAoDia(ultimo, -6), 30: somarAoDia(ultimo, -29) };
     const atalhos = escolhaUnica("Período", [["tudo", "Tudo"], ["7", "7 dias"], ["30", "30 dias"]].filter(
       ([v]) => v === "tudo" || inicioDoAtalho[v] > primeiro), (v) => { de = inicioDoAtalho[v]; ate = ultimo; mudar(); },
-    { tudo: "Todos os dias disponíveis.", 7: "Os 7 últimos dias.", 30: "Os 30 últimos dias." });
+    { tudo: "Todos os dias dos arquivos.", 7: "Os 7 últimos dias dos arquivos.", 30: "Os 30 últimos dias dos arquivos." });
     const intervalo = criar("div", "fs-intervalo");
     const [campoDe, campoAte] = ["De", "Até"].map((nome) => {
       const rotulo = criar("label", "", nome), campo = criar("input");
@@ -473,7 +484,7 @@
       return campo;
     });
     const controles = criar("div", "fs-controles");
-    controles.append(atalhos.grupo, intervalo, comDica(criar("span", "fs-discreto", texto), dica));
+    controles.append(atalhos.grupo, intervalo);
     function marcar() {
       campoDe.value = comTraco(de);
       campoAte.value = comTraco(ate);
@@ -481,33 +492,56 @@
     }
     function mudar() { marcar(); aoMudar(); }
     marcar();
-    return { controles, escolhido: ({ dia }) => dia >= de && dia <= ate };
+    return { controles, limites: () => ({ de, ate }), escolhido: ({ dia }) => dia >= de && dia <= ate };
+  }
+
+  // Dias seguidos viram um trecho: "14/12 a 17/12, 20/12"
+  function emTrechos(dias) {
+    const trechos = [];
+    for (const d of dias) {
+      const atual = trechos[trechos.length - 1];
+      if (atual && somarAoDia(atual[1], 1) === d) atual[1] = d; else trechos.push([d, d]);
+    }
+    return trechos.map(([a, b]) => (a === b ? curta(a) : `${curta(a)} a ${curta(b)}`)).join(", ");
+  }
+
+  // Aviso do que falta no período, só nos arquivos que a aba usa. Some se não falta nada
+  function mostrarFalta(caixa, { de, ate }, cobertura, tipos) {
+    const dias = [];
+    for (let d = de; d <= ate; d = somarAoDia(d, 1)) dias.push(d);
+    const completos = dias.filter((d) => tipos.every((t) => cobertura[t].has(d))).length;
+    caixa.hidden = completos === dias.length;
+    if (caixa.hidden) return;
+    const cabeca = comDica(criar("summary", "", `${n(completos)} de ${plural(dias.length, "dia completo", "dias completos")}`),
+      "Dia incompleto fica fora da conta. Clique para ver o que falta em cada arquivo.");
+    const linhas = tipos.map((t) => [ESPERADOS.find((x) => x.tipo === t).rotulo, dias.filter((d) => !cobertura[t].has(d))]).filter(([, faltam]) => faltam.length);
+    caixa.replaceChildren(cabeca, ...linhas.map(([rotulo, faltam]) =>
+      vazio(`${rotulo}: ${faltam.length === 1 ? "falta" : "faltam"} ${emTrechos(faltam)}`)));
   }
 
   function mostrarAbas(area, dados, aoFalhar) {
-    const { turnos, sinais, diasDaFila } = dados;
-    const dias = [...new Set(turnos.map((t) => t.dia))];
-    const lista = (d) => d.map(curta).join(", ") + ".";
-    const doTurno = fazerPeriodo(dias, plural(dias.length, "dia nos três arquivos", "dias nos três arquivos"),
-      "Só entram os dias que estão nas ATs, na convocação e na fila: " + lista(dias), redesenhar);
-    const daFila = fazerPeriodo(diasDaFila, plural(diasDaFila.length, "dia na fila", "dias na fila"),
-      "Aqui basta o arquivo da fila: " + lista(diasDaFila), redesenhar);
+    const { turnos, sinais, cobertura } = dados;
+    // O período vai do primeiro ao último dia achado em qualquer um dos arquivos
+    const dias = [...new Set(Object.values(cobertura).flatMap((c) => [...c]))].sort();
+    const periodo = fazerPeriodo(dias[0], dias[dias.length - 1], redesenhar);
+    const falta = criar("details", "fs-secao");
+    falta.id = "fs-at-falta";
     let visao = "primeira";
     const visoes = escolhaUnica("Viagens", [["primeira", "1ª viagem"], ["todos", "Todas"]], (v) => { visao = v; redesenhar(); },
       { primeira: "Sem a reutilização, que tem aba própria.", todos: "1ª viagem e reutilização juntas." });
-    doTurno.controles.appendChild(visoes.grupo);
+    periodo.controles.appendChild(visoes.grupo);
 
-    const paineis = {}, abertas = {};
+    const paineis = {}, abertas = {}, escolha = {};
     for (const nome of ["escalados", "ranking", "reutilizacao", "fantasmas"]) {
       paineis[nome] = criar("div");
       paineis[nome].id = "fs-at-" + nome;
       abertas[nome] = new Map();
     }
     const desenhos = {
-      escalados: (p) => mostrarEscalados(p, dados),
-      ranking: (p) => mostrarRanking(p, turnos.filter(doTurno.escolhido), abertas.ranking, visao),
-      reutilizacao: (p) => mostrarReutilizacao(p, turnos.filter(doTurno.escolhido), abertas.reutilizacao),
-      fantasmas: (p) => mostrarFantasmas(p, sinais.filter(daFila.escolhido), abertas.fantasmas),
+      escalados: (p) => mostrarEscalados(p, { ...dados, turnos: turnos.filter(periodo.escolhido), sinais: sinais.filter(periodo.escolhido) }, escolha),
+      ranking: (p) => mostrarRanking(p, turnos.filter(periodo.escolhido), abertas.ranking, visao),
+      reutilizacao: (p) => mostrarReutilizacao(p, turnos.filter(periodo.escolhido), abertas.reutilizacao),
+      fantasmas: (p) => mostrarFantasmas(p, sinais.filter(periodo.escolhido), abertas.fantasmas, [...cobertura.fila].some((dia) => periodo.escolhido({ dia }))),
     };
     let aba = "escalados";
     const abas = escolhaUnica("Visão", [["escalados", "Escalados"], ["ranking", "Ranking"], ["reutilizacao", "Reutilização"], ["fantasmas", "Fantasmas"]],
@@ -518,15 +552,14 @@
     abas.grupo.classList.add("fs-abas");
     const barra = criar("div", "fs-barra-topo");
     barra.appendChild(abas.grupo);
-    area.replaceChildren(barra, doTurno.controles, daFila.controles, ...Object.values(paineis));
+    area.replaceChildren(barra, periodo.controles, falta, ...Object.values(paineis));
 
     function desenhar() {
       abas.marcar(aba);
       visoes.marcar(visao);
       for (const [nome, painel] of Object.entries(paineis)) painel.hidden = nome !== aba;
-      doTurno.controles.hidden = aba !== "ranking" && aba !== "reutilizacao";
       visoes.grupo.hidden = aba !== "ranking";
-      daFila.controles.hidden = aba !== "fantasmas";
+      mostrarFalta(falta, periodo.limites(), cobertura, aba === "fantasmas" ? ["fila"] : ["ats", "convocacao", "fila"]);
       desenhos[aba](paineis[aba]);
     }
     function redesenhar() {
@@ -596,7 +629,6 @@
     ["at-05", "#fs-cancelar"],
     ["at-06", ".fs-escolha[aria-label='Período']"],
     ["at-07", ".fs-intervalo"],
-    ["at-08", ".fs-controles > .fs-discreto"],
     ["at-09", "#fs-at-ranking .fs-numero", "Minutos de atraso"],
     ["at-10", "#fs-at-ranking .fs-numero", "Chegadas atrasadas"],
     ["at-11", "#fs-at-ranking .fs-numero", "Motoristas com atraso"],
@@ -634,6 +666,7 @@
     ["at-43", "#fs-at-fantasmas .fs-numero", "Espera após o chamado"],
     ["at-44", "#fs-at-fantasmas .fs-secao", "Motoristas com sinais"],
     ["at-45", "#fs-at-fantasmas .fs-secao", "Ocorrências"],
+    ["at-46", "#fs-at-falta"],
   ];
 
   FS.miniApps.push({
@@ -644,8 +677,8 @@
     abrir: abrirAtrasos,
     tutorial: [
       ["Baixe os três arquivos", "No SPX, exporte as ATs, a convocação dos motoristas e o registro da fila, todos do mesmo período. A lista na tela mostra o nome de cada arquivo."],
-      ["Solte os arquivos", "Arraste tudo junto para a janela, em CSV ou ZIP. Só entram os dias que estão nos três."],
-      ["Veja quem está escalado", "Os cartões mostram os 10 maiores ofensores da 1ª viagem que foram convocados, com o horário em que precisam chegar."],
+      ["Solte os arquivos", "Arraste tudo junto para a janela, em CSV ou ZIP. O período escolhido na tela vale para todas as abas, e um aviso mostra o que falta em cada arquivo."],
+      ["Veja quem está escalado", "Os cartões mostram os 10 maiores ofensores da 1ª viagem no período que foram convocados, com o horário em que precisam chegar."],
       ["Compare no ranking", "Os motoristas aparecem pelos minutos acumulados. Em Início da operação, veja a que horas cada turno começou."],
       ["Separe a reutilização e os fantasmas", "Cada um tem sua aba: quem volta para a segunda viagem e quem entra na fila mas não está pronto quando é chamado."],
     ],

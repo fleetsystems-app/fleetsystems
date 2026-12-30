@@ -1,6 +1,6 @@
 # 🚚 FleetSystems
 
-Mini apps que leem os arquivos exportados do SPX e mostram o que importa na operação. Tudo é lido no navegador: nada é enviado nem salvo.
+Mini apps que leem os arquivos exportados do SPX e mostram o que importa na operação. Os arquivos são lidos no navegador: nada deles é enviado nem salvo. O Block Monitor lê a lista de ofensores em uma planilha do Google, com o login de quem usa.
 
 **Abrir:** <https://fleetsystems-app.github.io/fleetsystems/>
 
