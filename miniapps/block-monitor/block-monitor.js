@@ -807,6 +807,12 @@
         return { mostrar: (area, falhou) => { trocarLista = mostrarComFiltros(area, lido.itens, top, falhou); }, dicas: { spx: dica } };
       },
     });
+    // Pela data de entrega, o SPX exporta só parte das ATs
+    const lembrete = criar("div", "fs-faixa fs-atencao");
+    lembrete.id = "fs-lembrete";
+    lembrete.append(criar("strong", "", "No SPX, exporte as ATs pela data de criação"),
+      criar("span", "", "Pela data de entrega, o arquivo vem incompleto."));
+    painel.querySelector("#fs-soltar").after(lembrete);
     painel.prepend(linhaDeOfensores((nova) => { top = nova; trocarLista(nova); }));
   }
 
@@ -873,6 +879,7 @@
     ["bm-58", "#fs-ignorados"],
     ["bm-59", "#fs-lista-ofensores"],
     ["bm-60", "#fs-lista-ofensores .fs-copiar"],
+    ["bm-61", "#fs-lembrete"],
   ];
 
   FS.miniApps.push({

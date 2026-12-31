@@ -331,6 +331,9 @@
 #fs-content .fs-faixa strong { display: block; font-size: 22px; line-height: 1.3; font-weight: 700; }
 #fs-content .fs-faixa[role="alert"] strong { font-size: 15px; font-weight: 600; }
 #fs-content .fs-faixa span { font-size: 13px; color: var(--fs-texto2); }
+#fs-content #fs-lembrete { margin: 12px 0 0; padding: 10px 16px; }
+#fs-content #fs-lembrete strong { font-size: 15px; }
+#fs-content .fs-compacta #fs-lembrete { display: none; }
 #fs-content .fs-perigo { background: var(--fs-perigo); border-color: var(--fs-vermelho); }
 #fs-content .fs-atencao { background: var(--fs-atencao); border-color: var(--fs-ambar); }
 #fs-content .fs-ok { background: var(--fs-ok); border-color: var(--fs-verde); }
